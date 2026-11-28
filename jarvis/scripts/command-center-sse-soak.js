@@ -18,6 +18,7 @@ const metrics = {
   eventsReceived: [0,0,0], duplicates: [0,0,0], cursorGaps: [0,0,0],
   reconnects: [0,0,0], authorizationChecks: [0,0,0], revocationClosed: false,
   listenerTerminationInjected: false, notifyWakeupSuppressionInjected: false,
+  slowReaderReadCount: 0, slowReaderBytes: 0, slowReaderDelayMs: 50,
   latencyMs: [], poolErrors: 0, httpErrors: 0
 };
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, application_name: "stage12-sse-soak" });
@@ -144,7 +145,7 @@ async function consumeAgent(index, deadline) {
             const created = Date.parse(event.createdAt);
             if (Number.isFinite(created)) { const ms=Math.max(0, Date.now()-created); latency.push(ms); agentLatencyMs[index].push(ms); }
           });
-          if (index === 2) { metrics.slowReaderReadCount++; metrics.slowReaderBytes += part.value?.byteLength || 0; await delay(50); }
+          if (index === 2) { metrics.slowReaderReadCount++; metrics.slowReaderBytes += part.value?.byteLength || 0; await delay(metrics.slowReaderDelayMs); }
         }
       } finally {
         clearTimeout(reconnectTimer);
@@ -226,8 +227,12 @@ async function main() {
   const rss = process.memoryUsage().rss;
   const sorted = [...latency].sort((a,b)=>a-b);
   const percentile = p => sorted.length ? sorted[Math.min(sorted.length-1,Math.ceil(sorted.length*p)-1)] : null;
+  const slowReaderIsolationPassed = metrics.slowReaderReadCount > 0 && metrics.slowReaderBytes > 0 &&
+    metrics.eventsReceived[0] >= versions[0]-5 && metrics.eventsReceived[2] >= versions[2]-5 &&
+    metrics.cursorGaps[0] === 0 && metrics.cursorGaps[2] === 0;
   const final = {
     ...metrics,
+    slowReaderIsolationPassed,
     latencyMs: undefined,
     latency: { samples: sorted.length, p50: percentile(.50), p95: percentile(.95), p99: percentile(.99) },
     elapsedSeconds: Math.round((Date.now()-startedAtMs)/1000),
@@ -249,7 +254,7 @@ async function main() {
   if (final.elapsedSeconds < 3600 || final.eventsReceived.some((n,i)=>i===1 ? n<1 : n<versions[i]-5) ||
       final.duplicates.some(n=>n!==0) || final.cursorGaps.some(n=>n!==0) ||
       !final.notifyWakeupSuppressionInjected || !final.listenerTerminationInjected ||
-      !final.revocationClosed || final.remainingListenerConnections !== 0) {
+      !final.revocationClosed || final.remainingListenerConnections !== 0 || !final.slowReaderIsolationPassed) {
     throw new Error("Stage 12 SSE soak acceptance criteria failed; inspect the redacted metrics artifact.");
   }
 }
