@@ -17,7 +17,7 @@ function detectMimeType(buffer) {
   if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WAVE") return "audio/wav";
   if (buffer.toString("ascii", 0, 3) === "ID3" || (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)) return "audio/mpeg";
   if (buffer.toString("ascii", 4, 8) === "ftyp") return detectMp4MimeType(buffer);
-  if (buffer.subarray(0, 4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]))) return "video/webm";
+  if (buffer.subarray(0, 4).equals(Buffer.from([0x1a,0x45,0xdf,0xa3]))) return detectWebmMimeType(buffer);
   return null;
 }
 
@@ -75,6 +75,121 @@ function detectMp4MimeType(buffer) {
 
   if (hasVideoTrack) return "video/mp4";
   if (hasAudioTrack) return "audio/mp4";
+  return null;
+}
+
+
+function readEbmlVint(buffer, offset, isSize = false) {
+  if (!Buffer.isBuffer(buffer) || offset < 0 || offset >= buffer.length) return null;
+  const first = buffer[offset];
+  if (first === 0) return null;
+  let marker = 0x80;
+  let length = 1;
+  while (length <= 8 && (first & marker) === 0) {
+    marker >>= 1;
+    length++;
+  }
+  if (length > 8 || offset + length > buffer.length) return null;
+  if (!isSize && length > 4) return null;
+  let value = BigInt(isSize ? (first & (marker - 1)) : first);
+  for (let i = 1; i < length; i++) {
+    value = (value << 8n) | BigInt(buffer[offset + i]);
+  }
+  const unknown = isSize && value === ((1n << BigInt(7 * length)) - 1n);
+  return { length, value, unknown };
+}
+
+function readEbmlElement(buffer, offset, parentEnd) {
+  const id = readEbmlVint(buffer, offset, false);
+  if (!id) return null;
+  const size = readEbmlVint(buffer, offset + id.length, true);
+  if (!size) return null;
+  const dataStart = offset + id.length + size.length;
+  if (dataStart > parentEnd) return null;
+  if (size.unknown) {
+    return { id: id.value, dataStart, end: parentEnd, unknownSize: true };
+  }
+  if (size.value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  const byteLength = Number(size.value);
+  if (byteLength > parentEnd - dataStart) return null;
+  return { id: id.value, dataStart, end: dataStart + byteLength, unknownSize: false };
+}
+
+function readEbmlChildren(buffer, start, end) {
+  const children = [];
+  let offset = start;
+  while (offset < end) {
+    const element = readEbmlElement(buffer, offset, end);
+    if (!element || element.unknownSize || element.end <= offset) return null;
+    children.push(element);
+    offset = element.end;
+  }
+  return offset === end ? children : null;
+}
+
+function readEbmlUnsigned(buffer, start, end) {
+  if (end <= start || end - start > 8) return null;
+  let value = 0n;
+  for (let offset = start; offset < end; offset++) {
+    value = (value << 8n) | BigInt(buffer[offset]);
+  }
+  return value;
+}
+
+function detectWebmMimeType(buffer) {
+  const header = readEbmlElement(buffer, 0, buffer.length);
+  if (!header || header.id !== 0x1a45dfa3n || header.unknownSize) return null;
+  const headerFields = readEbmlChildren(buffer, header.dataStart, header.end);
+  if (!headerFields) return null;
+  const docTypes = headerFields.filter(field => field.id === 0x4282n);
+  if (docTypes.length !== 1 ||
+      buffer.toString("ascii", docTypes[0].dataStart, docTypes[0].end) !== "webm") return null;
+
+  let offset = header.end;
+  let segment = null;
+  while (offset < buffer.length) {
+    const element = readEbmlElement(buffer, offset, buffer.length);
+    if (!element) return null;
+    if (element.id === 0x18538067n) {
+      segment = element;
+      break;
+    }
+    if (element.unknownSize || element.end <= offset) return null;
+    offset = element.end;
+  }
+  if (!segment) return null;
+
+  const segmentEnd = segment.unknownSize ? buffer.length : segment.end;
+  let segmentOffset = segment.dataStart;
+  while (segmentOffset < segmentEnd) {
+    const element = readEbmlElement(buffer, segmentOffset, segmentEnd);
+    if (!element) return null;
+    if (element.id === 0x1654ae6bn) {
+      const trackElements = readEbmlChildren(buffer, element.dataStart, element.end);
+      if (!trackElements) return null;
+      let hasAudioTrack = false;
+      let hasVideoTrack = false;
+      let trackCount = 0;
+      for (const track of trackElements) {
+        if (track.id !== 0xaen) continue;
+        trackCount++;
+        const fields = readEbmlChildren(buffer, track.dataStart, track.end);
+        if (!fields) return null;
+        const trackTypes = fields.filter(field => field.id === 0x83n);
+        if (trackTypes.length !== 1) return null;
+        const type = readEbmlUnsigned(buffer, trackTypes[0].dataStart, trackTypes[0].end);
+        if (type === null) return null;
+        if (type === 1n) hasVideoTrack = true;
+        if (type === 2n) hasAudioTrack = true;
+      }
+      if (trackCount === 0) return null;
+      if (hasVideoTrack) return "video/webm";
+      if (hasAudioTrack) return "audio/webm";
+      return null;
+    }
+    if (element.unknownSize || element.end <= segmentOffset) return null;
+    segmentOffset = element.end;
+  }
   return null;
 }
 
