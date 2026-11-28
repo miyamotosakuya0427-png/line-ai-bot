@@ -64,7 +64,7 @@ test("Stage6 PostgreSQL migrations, rollback, idempotency, revisions, audit and 
     }
 
     const versions = await pool.query("SELECT version FROM schema_migrations ORDER BY version");
-    assert.deepEqual(versions.rows.map(row => row.version), ["002", "003", "004"]);
+    assert.deepEqual(versions.rows.map(row => row.version), ["002", "003", "004", "005"]);
 
     const grants = await pool.query(
       "SELECT has_table_privilege('jarvis_audit_readonly','market_bars','SELECT') AS can_select, " +
