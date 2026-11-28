@@ -25,6 +25,38 @@ function mp4Fixture(handlerTypes) {
   return Buffer.concat([ftyp, isoBmffBox("moov", Buffer.concat(tracks)), isoBmffBox("mdat", Buffer.alloc(4))]);
 }
 
+
+function ebmlVint(value) {
+  const number = BigInt(value);
+  let length = 1;
+  while (number >= ((1n << BigInt(7 * length)) - 1n) && length < 8) length++;
+  if (number >= ((1n << BigInt(7 * length)) - 1n)) throw new RangeError("EBML fixture value is too large");
+  const bytes = Buffer.alloc(length);
+  let remaining = number;
+  for (let i = length - 1; i >= 0; i--) {
+    bytes[i] = Number(remaining & 0xffn);
+    remaining >>= 8n;
+  }
+  bytes[0] |= 1 << (8 - length);
+  return bytes;
+}
+
+function ebmlElement(idHex, payload = Buffer.alloc(0)) {
+  return Buffer.concat([Buffer.from(idHex, "hex"), ebmlVint(payload.length), payload]);
+}
+
+function webmFixture(trackTypes, { unknownSegment = false, prefix = Buffer.alloc(0) } = {}) {
+  const header = ebmlElement("1a45dfa3", ebmlElement("4282", Buffer.from("webm")));
+  const tracks = ebmlElement("1654ae6b", Buffer.concat(trackTypes.map(type =>
+    ebmlElement("ae", ebmlElement("83", Buffer.from([type])))
+  )));
+  const segmentPayload = Buffer.concat([prefix, tracks]);
+  const segment = unknownSegment
+    ? Buffer.concat([Buffer.from("18538067", "hex"), Buffer.from([0xff]), segmentPayload])
+    : ebmlElement("18538067", segmentPayload);
+  return Buffer.concat([header, segment]);
+}
+
 function memoryStore() {
   const objects = new Map();
   return {
@@ -193,4 +225,24 @@ test("rejects MP4 containers without readable audio or video track metadata", ()
     isoBmffBox("moov", isoBmffBox("trak", isoBmffBox("mdia", isoBmffBox("hdlr", Buffer.alloc(4)))))
   ]);
   assert.equal(detectMimeType(noMediaTracks), null);
+});
+
+test("detects audio-only, video-only, and mixed WebM tracks from TrackType metadata", () => {
+  assert.equal(detectMimeType(webmFixture([2])), "audio/webm");
+  assert.equal(detectMimeType(webmFixture([1])), "video/webm");
+  assert.equal(detectMimeType(webmFixture([2, 1])), "video/webm");
+  assert.equal(detectMimeType(webmFixture([2], { unknownSegment: true })), "audio/webm");
+});
+
+test("rejects WebM without supported track metadata or with malformed EBML lengths", () => {
+  assert.equal(detectMimeType(webmFixture([])), null);
+  assert.equal(detectMimeType(webmFixture([17])), null);
+  const header = ebmlElement("1a45dfa3", ebmlElement("4282", Buffer.from("webm")));
+  const malformed = Buffer.concat([header, Buffer.from("18538067", "hex"), Buffer.from([0])]);
+  assert.equal(detectMimeType(malformed), null);
+});
+
+test("fails closed when an unknown-sized Cluster appears before WebM Tracks", () => {
+  const unknownCluster = Buffer.concat([Buffer.from("1f43b675", "hex"), Buffer.from([0xff])]);
+  assert.equal(detectMimeType(webmFixture([2], { prefix: unknownCluster })), null);
 });
