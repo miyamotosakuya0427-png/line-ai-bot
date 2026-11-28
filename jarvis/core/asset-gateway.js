@@ -139,6 +139,11 @@ function readEbmlUnsigned(buffer, start, end) {
 function detectWebmMimeType(buffer) {
   const header = readEbmlElement(buffer, 0, buffer.length);
   if (!header || header.id !== 0x1a45dfa3n || header.unknownSize) return null;
+  const headerFields = readEbmlChildren(buffer, header.dataStart, header.end);
+  if (!headerFields) return null;
+  const docTypes = headerFields.filter(field => field.id === 0x4282n);
+  if (docTypes.length !== 1 ||
+      buffer.toString("ascii", docTypes[0].dataStart, docTypes[0].end) !== "webm") return null;
 
   let offset = header.end;
   let segment = null;
