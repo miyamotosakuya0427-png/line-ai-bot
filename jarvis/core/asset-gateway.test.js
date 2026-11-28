@@ -45,8 +45,9 @@ function ebmlElement(idHex, payload = Buffer.alloc(0)) {
   return Buffer.concat([Buffer.from(idHex, "hex"), ebmlVint(payload.length), payload]);
 }
 
-function webmFixture(trackTypes, { unknownSegment = false, prefix = Buffer.alloc(0) } = {}) {
-  const header = ebmlElement("1a45dfa3", ebmlElement("4282", Buffer.from("webm")));
+function webmFixture(trackTypes, { unknownSegment = false, prefix = Buffer.alloc(0), docType = "webm" } = {}) {
+  const headerPayload = docType === null ? Buffer.alloc(0) : ebmlElement("4282", Buffer.from(docType));
+  const header = ebmlElement("1a45dfa3", headerPayload);
   const tracks = ebmlElement("1654ae6b", Buffer.concat(trackTypes.map(type =>
     ebmlElement("ae", ebmlElement("83", Buffer.from([type])))
   )));
@@ -245,4 +246,9 @@ test("rejects WebM without supported track metadata or with malformed EBML lengt
 test("fails closed when an unknown-sized Cluster appears before WebM Tracks", () => {
   const unknownCluster = Buffer.concat([Buffer.from("1f43b675", "hex"), Buffer.from([0xff])]);
   assert.equal(detectMimeType(webmFixture([2], { prefix: unknownCluster })), null);
+});
+
+test("rejects Matroska and WebM containers without an explicit WebM DocType", () => {
+  assert.equal(detectMimeType(webmFixture([2], { docType: "matroska" })), null);
+  assert.equal(detectMimeType(webmFixture([2], { docType: null })), null);
 });
