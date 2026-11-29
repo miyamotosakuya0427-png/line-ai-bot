@@ -6,7 +6,6 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
 const { Worker } = require("node:worker_threads");
-const { Pool } = require("pg");
 const { verifyChain } = require("./market-data-audit");
 const { stable } = require("./market-data-normalizer");
 
@@ -101,6 +100,7 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
   assert.ok(["localhost", "127.0.0.1", "::1"].includes(parsed.hostname),
     "Worker integration tests may only use isolated localhost PostgreSQL");
 
+  const { Pool } = require("pg");
   const schemaName = "stage6_worker_" + crypto.randomUUID().replace(/-/g, "");
   const bootstrapPool = new Pool({ connectionString: databaseUrl, max: 1 });
   await bootstrapPool.query('CREATE SCHEMA "' + schemaName + '"');
