@@ -9,7 +9,9 @@ test("migration CLI accepts loopback PostgreSQL targets only", () => {
   assert.throws(() => assertLoopbackTarget("postgres://user:pass@db.example.com:5432/prod"), /loopback/);
 });
 
-test("migration CLI requires the complete ordered migration set 0001-0010", async () => {
+test("migration CLI requires the complete ordered migration set 0001-0011", async () => {
+  assert.equal(MIGRATION_FILES.length, 11);
+  assert.equal(MIGRATION_FILES.at(-1), "0011_owner_audit_identity.sql");
   await assert.rejects(runMigrations({ pool: { connect() {}, query() {} }, files: MIGRATION_FILES.slice(0, 9) }), /complete ordered/);
 });
 

@@ -36,6 +36,7 @@ on:
       - "jarvis/core/postgres-task-registry-revocation-store.test.js"
       - "jarvis/task-registry-revocation-api.test.js"
       - "jarvis/migrations/0010_task_registry_agent_revocations.sql"
+      - "jarvis/migrations/0011_owner_audit_identity.sql"
       - "jarvis/server.js"
       - "jarvis/dashboard.js"
       - "jarvis/dashboard.test.js"

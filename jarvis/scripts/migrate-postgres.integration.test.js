@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const connectionString = process.env.JARVIS_MIGRATION_TEST_DATABASE_URL || "";
 const enabled = Boolean(connectionString) && process.env.JARVIS_ALLOW_TEST_SCHEMA_RESET === "yes";
 
-test("PostgreSQL migrations 0001-0010 apply, re-run idempotently, rollback, and preserve public schema", { skip: !enabled }, async () => {
+test("PostgreSQL migrations 0001-0011 apply, re-run idempotently, protect the owner audit ledger, rollback, and preserve public schema", { skip: !enabled }, async () => {
   const { Pool } = require("pg");
   const { assertLoopbackTarget, applyMigration, MIGRATION_FILES, runMigrations } = require("./migrate-postgres");
   const parsed = assertLoopbackTarget(connectionString);
@@ -26,15 +26,33 @@ test("PostgreSQL migrations 0001-0010 apply, re-run idempotently, rollback, and 
     assert.equal(before.rows[0].events, null, "read-only startup checks must not create schema objects");
 
     const first = await runMigrations({ pool });
-    assert.equal(first.count, 10);
+    assert.equal(first.count, 11);
     assert.deepEqual(first.applied, MIGRATION_FILES);
     const versions = await pool.query("SELECT version FROM jarvis.schema_migrations ORDER BY version");
     assert.deepEqual(versions.rows.map(row => row.version), MIGRATION_FILES.map(file => file.slice(0, -4)));
 
     const second = await runMigrations({ pool });
-    assert.equal(second.count, 10, "all migrations must be safely re-runnable");
+    assert.equal(second.count, 11, "all migrations must be safely re-runnable");
     const versionsAfter = await pool.query("SELECT version FROM jarvis.schema_migrations ORDER BY version");
     assert.deepEqual(versionsAfter.rows.map(row => row.version), versions.rows.map(row => row.version));
+
+    const auditInsert = await pool.query(
+      "INSERT INTO jarvis.owner_audit_events(actor_kind, action, metadata) VALUES ('system', 'migration-rehearsal', '{\"fixture\":true}'::jsonb) RETURNING audit_event_id"
+    );
+    assert.equal(auditInsert.rowCount, 1);
+    const auditId = auditInsert.rows[0].audit_event_id;
+    await assert.rejects(
+      () => pool.query("UPDATE jarvis.owner_audit_events SET action='tampered' WHERE audit_event_id=$1", [auditId]),
+      /append-only/
+    );
+    await assert.rejects(
+      () => pool.query("DELETE FROM jarvis.owner_audit_events WHERE audit_event_id=$1", [auditId]),
+      /append-only/
+    );
+    const beforeTruncate = await pool.query("SELECT count(*)::int AS count FROM jarvis.owner_audit_events");
+    await assert.rejects(() => pool.query("TRUNCATE TABLE jarvis.owner_audit_events"), /append-only/);
+    const afterTruncate = await pool.query("SELECT count(*)::int AS count FROM jarvis.owner_audit_events");
+    assert.equal(afterTruncate.rows[0].count, beforeTruncate.rows[0].count, "TRUNCATE must leave the append-only audit row intact");
 
     await assert.rejects(
       applyMigration(pool, "9999_rollback_probe.sql", "CREATE TABLE jarvis.rollback_probe(id integer); SELECT 1 / 0;"),

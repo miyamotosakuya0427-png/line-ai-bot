@@ -1,8 +1,8 @@
 # ONE JARVIS 第9段階・第4工程 実装計画
 
-更新日: 2026-11-26
-対象PR: #84
-基準: PR #78 headから分岐した隔離featureブランチ
+更新日: 2026-12-01
+対象PR: #85 および Migration 0011 追補PR（Draft）
+基準: PR #85 head `ff66c64de39ec16b693ffc9de847b14d91cc2e87` から分岐した隔離featureブランチ
 
 ## 目的
 
@@ -18,7 +18,8 @@ ONE JARVISのPostgreSQL runtime startupからDDL/DMLを排除し、Migrationを�
 - CLIはlocalhost、127.0.0.1、::1に限定し、リモートDBを拒否する。
 - 各Migrationファイルを個別transactionで適用し、失敗時はrollbackする。
 - 適用後にschema_migrationsのversionを照合する。
-- GitHub ActionsはPostgreSQL 16と18の両方で0001〜0010を検証する。
+- GitHub ActionsはPostgreSQL 16と18の両方で0001〜0011を検証する。
+- Migration 0011のOwner監査台帳についてINSERTを許可し、UPDATE/DELETE/TRUNCATEを拒否することを統合テストで確認する。
 
 ### Task Registry専用Worker
 
@@ -49,8 +50,8 @@ ONE JARVISのPostgreSQL runtime startupからDDL/DMLを排除し、Migrationを�
 - Operational migrationsは明示的migrate()へ分離。
 - server.jsのPostgreSQL startupはassertSchema()のみを呼ぶ。
 - Loopback限定Migration CLIを追加。
-- PostgreSQL 16/18のCI matrixと、0001〜0010の隔離DB検証を追加。
-- PR #84はDraft。PR #78へのマージ、本番DB変更、Render deployは行わない。
+- PostgreSQL 16/18のCI matrixと、0001〜0011の隔離DB検証を追加。
+- PR #85はDraft。PR #85および本追補PRともにマージせず、本番DB変更・Render deployは行わない。
 
 ## 未完了・次の実装順
 
@@ -66,7 +67,16 @@ ONE JARVISのPostgreSQL runtime startupからDDL/DMLを排除し、Migrationを�
 
 既存LINE本番、Neon production、Render設定・deploy、main、PR merge、環境変数/秘密情報、課金、R2実バケット、動画生成、外部投稿・公開、データ削除には触れない。必要な場合は実行せず、代表者の明示承認を待つ。
 
+## Migration 0011 追補の根拠と範囲
+
+- PR #85 headのMigration runnerは0001〜0010を固定し、0011を適用対象に含めていなかった。
+- 現在のCommand Center integration branchには0011_owner_audit_identity.sqlが存在する。
+- 本追補はPR #85 headから分岐し、0011 SQL、runner、unit/integration test、CI path filterを揃える。
+- 0011はjarvis.owner_audit_eventsのappend-only制約を追加する。テストは専用PostgreSQL 16/18コンテナのみで実施する。
+- Neon、Render、本番DB、LINE、R2には接続しない。
 
 ## Parent branch synchronization
 
-2026-11-26: PR #85 base was synchronized to the latest PR #78 head `38bb5fbc739d16eb6d082107727f409479b5b3ed` after the concurrent integration branch completed its CI successfully. No parent files were overwritten.
+2026-11-26: PR #85 base was synchronized to PR #78 head `38bb5fbc739d16eb6d082107727f409479b5b3ed`.
+
+2026-12-01: Current integration branch HEAD is `b17b6184f064f8dffba5b32f440caf0b5f40d556`; PR #85 head is `ff66c64de39ec16b693ffc9de847b14d91cc2e87`. The histories are divergent (61 commits ahead on the PR head side and 17 commits ahead on the current integration side). This follow-up is stacked on the exact PR #85 head and does not rewrite or update any existing branch.

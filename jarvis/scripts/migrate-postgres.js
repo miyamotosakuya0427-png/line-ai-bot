@@ -12,7 +12,8 @@ const MIGRATION_FILES = Object.freeze([
   "0007_execution_kernel_fencing.sql",
   "0008_worker_scope_grants.sql",
   "0009_task_event_outbox.sql",
-  "0010_task_registry_agent_revocations.sql"
+  "0010_task_registry_agent_revocations.sql",
+  "0011_owner_audit_identity.sql"
 ]);
 
 function assertLoopbackTarget(connectionString) {
@@ -54,7 +55,7 @@ async function runMigrations({ pool, migrationDir = path.join(__dirname, "..", "
     throw new Error("PostgreSQL pool is required");
   }
   if (!Array.isArray(files) || files.length !== MIGRATION_FILES.length || files.some((file, i) => file !== MIGRATION_FILES[i])) {
-    throw new Error("The complete ordered ONE JARVIS migration set 0001-0010 is required");
+    throw new Error("The complete ordered ONE JARVIS migration set 0001-0011 is required");
   }
   const completed = [];
   for (const filename of files) {
@@ -80,7 +81,7 @@ async function main() {
   const pool = new Pool({ connectionString, max: 1, ssl: false, application_name: "one-jarvis-migration-cli" });
   try {
     const result = await runMigrations({ pool });
-    process.stdout.write("ONE JARVIS local migrations verified: " + result.count + " files (0001-0010).\n");
+    process.stdout.write("ONE JARVIS local migrations verified: " + result.count + " files (0001-0011).\n");
   } finally {
     await pool.end();
   }
