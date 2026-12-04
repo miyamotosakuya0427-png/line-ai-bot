@@ -18,7 +18,9 @@ const metrics = {
   eventsReceived: [0,0,0], duplicates: [0,0,0], cursorGaps: [0,0,0],
   reconnects: [0,0,0], authorizationChecks: [0,0,0], revocationClosed: false,
   listenerTerminationInjected: false, notifyWakeupSuppressionInjected: false,
-  latencyMs: [], poolErrors: 0, httpErrors: 0
+  latencyMs: [], poolErrors: 0, httpErrors: 0,
+  // Explicitly initialize Slow Reader counters so JSON never serializes NaN as null.
+  slowReaderReadCount: 0, slowReaderBytes: 0
 };
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, application_name: "stage12-sse-soak" });
 pool.on("error", () => { metrics.poolErrors++; });
@@ -249,7 +251,9 @@ async function main() {
   if (final.elapsedSeconds < 3600 || final.eventsReceived.some((n,i)=>i===1 ? n<1 : n<versions[i]-5) ||
       final.duplicates.some(n=>n!==0) || final.cursorGaps.some(n=>n!==0) ||
       !final.notifyWakeupSuppressionInjected || !final.listenerTerminationInjected ||
-      !final.revocationClosed || final.remainingListenerConnections !== 0) {
+      !final.revocationClosed || final.remainingListenerConnections !== 0 ||
+      !Number.isSafeInteger(final.slowReaderReadCount) || final.slowReaderReadCount <= 0 ||
+      !Number.isSafeInteger(final.slowReaderBytes) || final.slowReaderBytes <= 0) {
     throw new Error("Stage 12 SSE soak acceptance criteria failed; inspect the redacted metrics artifact.");
   }
 }
