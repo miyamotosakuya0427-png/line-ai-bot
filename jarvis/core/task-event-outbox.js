@@ -127,7 +127,12 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
         }
         if(!initialSettled&&retryCount>=maxRetries){initialSettled=true;initialReject(new Error("PostgreSQL LISTEN registration failed"));}
         else scheduleReconnect();
-      }finally{reconnecting=false;}
+      }finally{
+      reconnecting=false;
+      // A retry timer can fire while a slow connect/query is still unwinding.
+      // Re-arm it here rather than silently losing the bounded retry sequence.
+      if(!closed&&!activeClient&&!retryTimer&&retryCount>0)scheduleReconnect();
+    }
     }
     const onPoolError=()=>{
       metrics.poolErrors++;
