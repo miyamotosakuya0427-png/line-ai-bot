@@ -5,7 +5,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { Pool } = require("pg");
 const { MarketDataStore } = require("./market-data-store");
 const { verifyChain } = require("./market-data-audit");
 
@@ -50,6 +49,7 @@ test("Stage6 PostgreSQL migrations, rollback, idempotency, revisions, audit and 
     throw new Error("Stage6 PostgreSQL integration tests are restricted to isolated localhost PostgreSQL");
   }
 
+  const { Pool } = require("pg");
   const pool = new Pool({ connectionString: databaseUrl, max: 12 });
   const migrationsDir = path.join(__dirname, "..", "migrations");
   try {
@@ -57,14 +57,14 @@ test("Stage6 PostgreSQL migrations, rollback, idempotency, revisions, audit and 
     await pool.query("CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY)");
     await pool.query("REVOKE TEMP ON DATABASE " + '"' + parsed.pathname.slice(1).replace(/"/g, '""') + '"' + " FROM PUBLIC");
 
-    for (const file of ["002_market_data_quality.sql", "003_market_data_license_and_currency.sql", "004_market_data_raw_provenance.sql"]) {
+    for (const file of ["002_market_data_quality.sql", "003_market_data_license_and_currency.sql", "004_market_data_raw_provenance.sql", "005_market_data_audit_truncate_guard.sql"]) {
       const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
       await pool.query(sql);
       await pool.query(sql);
     }
 
     const versions = await pool.query("SELECT version FROM schema_migrations ORDER BY version");
-    assert.deepEqual(versions.rows.map(row => row.version), ["002", "003", "004"]);
+    assert.deepEqual(versions.rows.map(row => row.version), ["002", "003", "004", "005"]);
 
     const grants = await pool.query(
       "SELECT has_table_privilege('jarvis_audit_readonly','market_bars','SELECT') AS can_select, " +
@@ -199,6 +199,13 @@ test("Stage6 PostgreSQL migrations, rollback, idempotency, revisions, audit and 
       () => pool.query("DELETE FROM market_data_audit_events WHERE id=$1", [1]),
       /append-only/
     );
+    const auditCountBeforeTruncate = await pool.query("SELECT count(*)::int AS count FROM market_data_audit_events");
+    await assert.rejects(
+      () => pool.query("TRUNCATE TABLE market_data_audit_events"),
+      /append-only/
+    );
+    const auditCountAfterTruncate = await pool.query("SELECT count(*)::int AS count FROM market_data_audit_events");
+    assert.equal(auditCountAfterTruncate.rows[0].count, auditCountBeforeTruncate.rows[0].count);
   } finally {
     await pool.end();
   }
