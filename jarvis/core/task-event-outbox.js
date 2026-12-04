@@ -2,9 +2,13 @@
 
 // Durable scoped replay. NOTIFY is only a wake-up hint; callers always read rows
 // from the outbox, so missed notifications do not lose events.
-function createTaskEventOutbox({pool,maxBatch=500}={}) {
+function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
   if(!pool||typeof pool.query!=="function"||typeof pool.connect!=="function")throw new Error("PostgreSQL pool is required");
   if(!Number.isInteger(maxBatch)||maxBatch<1||maxBatch>5000)throw new Error("Invalid outbox batch size");
+  const retryBaseMs=Number.isInteger(listenOptions.retryBaseMs)?Math.max(1,listenOptions.retryBaseMs):250;
+  const retryMaxMs=Number.isInteger(listenOptions.retryMaxMs)?Math.max(retryBaseMs,listenOptions.retryMaxMs):10000;
+  const maxRetries=Number.isInteger(listenOptions.maxRetries)?Math.max(0,listenOptions.maxRetries):8;
+  const metrics={listenRegistrations:0,listenRegistrationSuccesses:0,listenRegistrationFailures:0,reconnects:0,reconnectDurationMs:0,poolErrors:0,listenerCount:0};
   async function replay({projectId,conversationId,afterCursor=0,limit=100}={}) {
     if(typeof projectId!=="string"||!projectId.trim()||projectId.length>128||
        typeof conversationId!=="string"||!conversationId.trim()||conversationId.length>128||
@@ -37,46 +41,126 @@ function createTaskEventOutbox({pool,maxBatch=500}={}) {
   }
   async function listen(onWake) {
     if(typeof onWake!=="function")throw new Error("Notification callback is required");
-    const client=await pool.connect();
-    let closed=false,released=false;
-    const release=(destroy=false)=>{
-      if(released)return;
-      released=true;
-      client.release(destroy?new Error("PostgreSQL notification listener connection lost"):undefined);
-    };
-    const handler=message=>{
-      if(closed||message.channel!=="jarvis_task_events")return;
-      const cursor=Number(message.payload);
-      if(Number.isSafeInteger(cursor)&&cursor>0)Promise.resolve(onWake(cursor)).catch(()=>{});
-    };
-    // A checked-out pg Client does not emit its socket error through Pool's
-    // idle-client error handler. Handle it here or a deliberate backend
-    // termination becomes an uncaught EventEmitter error and kills the process.
-    const onClientError=()=>{
-      if(closed)return;
-      closed=true;
-      release(true);
-      Promise.resolve(onWake(0)).catch(()=>{});
-    };
-    client.on("notification",handler);
-    client.on("error",onClientError);
-    try {
-      await client.query("LISTEN jarvis_task_events");
-    } catch(error) {
-      closed=true;
-      client.removeListener("notification",handler);
+    let closed=false,activeClient=null,retryTimer=null,retryCount=0,reconnecting=false,initialResolve,initialReject;
+    let initialSettled=false,closePromise=null;
+    const startedAt=Date.now();
+    const initialReady=new Promise((resolve,reject)=>{initialResolve=resolve;initialReject=reject;});
+    const wake=cursor=>Promise.resolve().then(()=>onWake(cursor)).catch(()=>{});
+    const backoff=attempt=>Math.min(retryMaxMs,retryBaseMs*Math.pow(2,Math.max(0,attempt-1)));
+    const removeClient=client=>{
+      if(!client)return;
+      client.removeListener("notification",onNotification);
       client.removeListener("error",onClientError);
-      release(true);
+      client.removeListener("end",onClientEnd);
+    };
+    let activeGeneration=0;
+    function releaseClient(client,error){
+      if(!client||client.__oneJarvisReleased)return;
+      client.__oneJarvisReleased=true;
+      try{client.release(error||undefined);}catch{}
+    }
+    function onNotification(message){
+      if(closed||!activeClient||message.channel!=="jarvis_task_events")return;
+      const cursor=Number(message.payload);
+      if(Number.isSafeInteger(cursor)&&cursor>0)wake(cursor);
+    }
+    function failClient(client,error){
+      if(closed||client!==activeClient)return;
+      activeClient=null;
+      metrics.listenerCount=0;
+      removeClient(client);
+      releaseClient(client,error||new Error("PostgreSQL LISTEN connection ended"));
+      wake(0);
+      scheduleReconnect();
+    }
+    function onClientError(error){failClient(this,error);}
+    function onClientEnd(){failClient(this,new Error("PostgreSQL LISTEN connection ended"));}
+    function scheduleReconnect(){
+      if(closed||retryTimer||reconnecting)return;
+      if(retryCount>=maxRetries){
+        if(!initialSettled){initialSettled=true;initialReject(new Error("PostgreSQL LISTEN retry limit reached"));}
+        return;
+      }
+      retryCount++;
+      metrics.reconnects++;
+      retryTimer=setTimeout(()=>{
+        retryTimer=null;
+        void register(true);
+      },backoff(retryCount));
+      retryTimer.unref?.();
+    }
+    async function register(isReconnect){
+      if(closed||reconnecting||activeClient)return;
+      reconnecting=true;
+      const attemptStarted=Date.now();
+      metrics.listenRegistrations++;
+      let client;
+      try{
+        client=await pool.connect();
+        if(closed){releaseClient(client);return;}
+        const generation=++activeGeneration;
+        activeClient=client;
+        client.on("notification",onNotification);
+        client.on("error",onClientError);
+        client.on("end",onClientEnd);
+        await client.query("LISTEN jarvis_task_events");
+        if(closed||generation!==activeGeneration||activeClient!==client){
+          removeClient(client);releaseClient(client);return;
+        }
+        metrics.listenRegistrationSuccesses++;
+        metrics.listenerCount=1;
+        if(isReconnect){
+          metrics.reconnectDurationMs+=Date.now()-attemptStarted;
+          retryCount=0;
+        }
+        if(!initialSettled){initialSettled=true;initialResolve();}
+        // Always replay durable Outbox after (re-)registration; NOTIFY is not
+        // treated as the source of truth and a missed wake-up cannot lose rows.
+        wake(0);
+      }catch(error){
+        metrics.listenRegistrationFailures++;
+        if(client){
+          if(activeClient===client)activeClient=null;
+          metrics.listenerCount=0;
+          removeClient(client);
+          releaseClient(client,error);
+        }
+        if(!initialSettled&&retryCount>=maxRetries){initialSettled=true;initialReject(new Error("PostgreSQL LISTEN registration failed"));}
+        else scheduleReconnect();
+      }finally{reconnecting=false;}
+    }
+    const onPoolError=()=>{
+      metrics.poolErrors++;
+      if(!closed&&activeClient)failClient(activeClient,new Error("PostgreSQL pool reported a connection failure"));
+      else if(!closed)scheduleReconnect();
+    };
+    pool.on?.("error",onPoolError);
+    await register(false);
+    try{await initialReady;}
+    catch(error){
+      closed=true;
+      if(retryTimer)clearTimeout(retryTimer);
+      pool.removeListener?.("error",onPoolError);
       throw error;
     }
-    return async function close(){
-      if(closed){client.removeListener("notification",handler);client.removeListener("error",onClientError);return;}
-      closed=true;
-      client.removeListener("notification",handler);
-      client.removeListener("error",onClientError);
-      try{await client.query("UNLISTEN jarvis_task_events");}finally{release();}
+    const close=async()=>{
+      if(closePromise)return closePromise;
+      closePromise=(async()=>{
+        closed=true;
+        if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}
+        pool.removeListener?.("error",onPoolError);
+        const client=activeClient;activeClient=null;metrics.listenerCount=0;
+        if(client){
+          removeClient(client);
+          try{await client.query("UNLISTEN jarvis_task_events");}catch{}
+          releaseClient(client);
+        }
+      })();
+      return closePromise;
     };
+    close.getMetrics=()=>({...metrics,active:!closed&&!!activeClient,uptimeMs:Date.now()-startedAt});
+    return close;
   }
-  return {replay,listen};
+  return {replay,listen,getMetrics:()=>({...metrics})};
 }
 module.exports={createTaskEventOutbox};
