@@ -100,6 +100,41 @@ test("worker polling can be started and stopped", async () => {
   } finally { await f.cleanup(); }
 });
 
+test("worker polling can resume after stop on the same worker instance", async () => {
+  const f = await fixture();
+  const worker = createWorker({
+    store: f.store,
+    handlers: { "task.poll": async payload => { processed.push(payload.label); } }
+  });
+  const processed = [];
+  const waitForCount = async expected => {
+    const deadline = Date.now() + 3000;
+    while (processed.length < expected && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(processed.length, expected, "polling should process exactly " + expected + " jobs");
+  };
+  try {
+    await f.store.create({ type: "task.poll", payload: { label: "before-stop" } });
+    await worker.start();
+    worker.startPolling({ intervalMs: 250 });
+    await waitForCount(1);
+    worker.stop();
+
+    await f.store.create({ type: "task.poll", payload: { label: "after-restart" } });
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.deepEqual(processed, ["before-stop"], "stopped polling must not process newly queued work");
+
+    worker.startPolling({ intervalMs: 250 });
+    await waitForCount(2);
+    worker.stop();
+    assert.deepEqual(processed, ["before-stop", "after-restart"]);
+  } finally {
+    worker.stop();
+    await f.cleanup();
+  }
+});
+
 test("worker applies exponential backoff only to explicitly retry-safe transient failures", async () => {
   const f = await fixture();
   try {
