@@ -10,9 +10,12 @@ function fixture(){
   let releaseCalls=0,releaseError=null;
   client.query=async sql=>{calls.push(sql);return {rows:[]};};
   client.release=error=>{releaseCalls++;releaseError=error||null;};
-  const pool={query:async()=>({rows:[]}),connect:async()=>client};
+  const pool=new EventEmitter();
+  pool.query=async()=>({rows:[]});
+  pool.connect=async()=>client;
   return {client,calls,pool,get releaseCalls(){return releaseCalls;},get releaseError(){return releaseError;}};
 }
+const tick=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 test("LISTEN client backend termination is handled without an uncaught error and wakes replay",async()=>{
   const f=fixture(),wakeups=[];
@@ -21,7 +24,7 @@ test("LISTEN client backend termination is handled without an uncaught error and
   f.client.emit("notification",{channel:"jarvis_task_events",payload:"7"});
   assert.deepEqual(wakeups,[7]);
   f.client.emit("error",Object.assign(new Error("simulated backend termination"),{code:"57P01"}));
-  await new Promise(resolve=>setImmediate(resolve));
+  await tick(0);
   assert.deepEqual(wakeups,[7,0],"listener loss signals the SSE replay loop");
   assert.equal(f.releaseCalls,1,"lost checked-out client is released exactly once");
   assert.ok(f.releaseError,"lost client is destroyed rather than returned to the pool");
@@ -41,12 +44,72 @@ test("normal LISTEN close unregisters notification and error handlers and releas
   assert.equal(f.client.listenerCount("error"),0);
 });
 
-test("LISTEN setup failure destroys the checked-out client",async()=>{
+test("LISTEN setup failure is retried with a bounded backoff budget",async()=>{
   const f=fixture();
   f.client.query=async()=>{throw new Error("simulated LISTEN setup failure");};
-  const outbox=createTaskEventOutbox({pool:f.pool});
-  await assert.rejects(outbox.listen(()=>{}),/simulated LISTEN setup failure/);
-  assert.equal(f.releaseCalls,1);
+  const outbox=createTaskEventOutbox({pool:f.pool,listenOptions:{retryBaseMs:1,retryMaxMs:2,maxRetries:2}});
+  await assert.rejects(outbox.listen(()=>{}),/LISTEN/);
+  assert.equal(f.releaseCalls,3,"initial attempt plus two bounded retries");
   assert.ok(f.releaseError);
-  assert.equal(f.client.listenerCount("error"),0);
+});
+
+test("LISTEN reconnects once after client termination and wakes durable Outbox replay",async()=>{
+  const pool=new EventEmitter(),first=new EventEmitter(),second=new EventEmitter();
+  const calls=[[],[]],released=[0,0],wakeups=[];
+  for(const [index,client] of [first,second].entries()){
+    client.query=async sql=>{calls[index].push(sql);return {rows:[]};};
+    client.release=()=>{released[index]++;};
+  }
+  let connects=0;
+  pool.query=async()=>({rows:[]});
+  pool.connect=async()=>[first,second][connects++];
+  const outbox=createTaskEventOutbox({pool,listenOptions:{retryBaseMs:2,retryMaxMs:4,maxRetries:3}});
+  const close=await outbox.listen(cursor=>{wakeups.push(cursor);});
+  assert.equal(connects,1);
+  first.emit("error",new Error("connection terminated"));
+  await tick(20);
+  assert.equal(connects,2,"a replacement client is acquired");
+  assert.deepEqual(calls[1],["LISTEN jarvis_task_events"],"LISTEN registration is repeated");
+  assert.deepEqual(wakeups,[0,0],"disconnect and successful registration both trigger durable replay");
+  assert.equal(released[0],1,"old client is destroyed once");
+  assert.equal(close.getMetrics().listenRegistrationSuccesses,2);
+  assert.equal(close.getMetrics().reconnects,1);
+  assert.equal(close.getMetrics().listenerCount,1);
+  await close();
+  assert.deepEqual(calls[1],["LISTEN jarvis_task_events","UNLISTEN jarvis_task_events"]);
+  assert.equal(released[1],1);
+  assert.equal(close.getMetrics().listenerCount,0);
+});
+
+test("Pool error forces listener recovery without creating duplicate listeners",async()=>{
+  const pool=new EventEmitter(),clients=[new EventEmitter(),new EventEmitter()];
+  const registrations=[0,0],released=[0,0];let connects=0;
+  clients.forEach((client,index)=>{
+    client.query=async sql=>{if(sql==="LISTEN jarvis_task_events")registrations[index]++;return {rows:[]};};
+    client.release=()=>{released[index]++;};
+  });
+  pool.query=async()=>({rows:[]});pool.connect=async()=>clients[connects++];
+  const outbox=createTaskEventOutbox({pool,listenOptions:{retryBaseMs:2,retryMaxMs:4,maxRetries:3}});
+  const close=await outbox.listen(()=>{});
+  pool.emit("error",new Error("idle pool connection failed"));
+  await tick(20);
+  assert.equal(connects,2);
+  assert.deepEqual(registrations,[1,1]);
+  assert.deepEqual(released,[1,0]);
+  assert.equal(close.getMetrics().listenerCount,1);
+  await close();
+  assert.equal(released[1],1);
+});
+
+test("LISTEN close cancels pending reconnect and removes Pool error handler",async()=>{
+  const pool=new EventEmitter(),client=new EventEmitter();
+  client.query=async()=>({rows:[]});client.release=()=>{};
+  pool.query=async()=>({rows:[]});pool.connect=async()=>client;
+  const outbox=createTaskEventOutbox({pool,listenOptions:{retryBaseMs:20,retryMaxMs:20,maxRetries:2}});
+  const close=await outbox.listen(()=>{});
+  client.emit("error",new Error("lost"));
+  await close();
+  await tick(30);
+  assert.equal(pool.listenerCount("error"),0);
+  assert.equal(close.getMetrics().listenerCount,0);
 });
