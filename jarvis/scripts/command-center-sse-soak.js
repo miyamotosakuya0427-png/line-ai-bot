@@ -27,7 +27,8 @@ pool.on("error", () => { metrics.poolErrors++; });
 const baseOutbox = createTaskEventOutbox({ pool, maxBatch: 500 });
 const outbox = {
   replay: args => baseOutbox.replay(args),
-  listen: onWake => baseOutbox.listen(cursor => { if (!suppressWakeups) onWake(cursor); })
+  listen: onWake => baseOutbox.listen(cursor => { if (!suppressWakeups) onWake(cursor); }),
+  getMetrics: () => baseOutbox.getMetrics()
 };
 const principalByToken = new Map(registryTokens.map((token,i) => [token, scopes[i]]));
 const server = createServer({
@@ -216,7 +217,7 @@ async function main() {
   }
   finished = true;
   for (const controller of activeControllers) controller.abort();
-  await Promise.all(consumers);
+  const lastEventIds = await Promise.all(consumers);
   await delay(1000);
   const counts = await pool.query(
     "SELECT project_id,conversation_id,count(*)::int AS outbox_rows,max(scope_cursor)::bigint AS max_cursor FROM jarvis.task_event_outbox WHERE project_id LIKE 'stage12-project-%' GROUP BY project_id,conversation_id ORDER BY project_id"
@@ -235,6 +236,8 @@ async function main() {
     elapsedSeconds: Math.round((Date.now()-startedAtMs)/1000),
     eventsWrittenPerScope: versions,
     outbox: counts.rows,
+    lastEventIds,
+    listenLifecycle: outbox.getMetrics(),
     remainingListenerConnections: dbListeners.rows[0]?.count ?? null,
     processRssBytes: rss,
     processCpuUserMicros: cpu.user,
@@ -252,6 +255,8 @@ async function main() {
       final.duplicates.some(n=>n!==0) || final.cursorGaps.some(n=>n!==0) ||
       !final.notifyWakeupSuppressionInjected || !final.listenerTerminationInjected ||
       !final.revocationClosed || final.remainingListenerConnections !== 0 ||
+      !final.lastEventIds.every((cursor,i)=>Number.isSafeInteger(cursor)&&cursor>=final.eventsReceived[i]) ||
+      final.listenLifecycle.listenRegistrationSuccesses < 4 || final.listenLifecycle.listenerCount !== 0 ||
       !Number.isSafeInteger(final.slowReaderReadCount) || final.slowReaderReadCount <= 0 ||
       !Number.isSafeInteger(final.slowReaderBytes) || final.slowReaderBytes <= 0) {
     throw new Error("Stage 12 SSE soak acceptance criteria failed; inspect the redacted metrics artifact.");
