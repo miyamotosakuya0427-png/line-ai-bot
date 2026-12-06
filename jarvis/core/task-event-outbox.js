@@ -73,8 +73,11 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
       activeClient=null;
       if(disconnectedAt===null)disconnectedAt=Date.now();
       metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
-      removeClient(client);
+      // Install the terminal error listener before removing the lifecycle
+      // listener: pg can emit a late socket error while release(error) is
+      // destroying the client, including immediately after an "end" event.
       releaseClient(client,error||new Error("PostgreSQL LISTEN connection ended"));
+      removeClient(client);
       wake(0);
       scheduleReconnect();
     }
