@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "roles": {
+    "fixer": "codex",
+    "auditor": "independent-read-only",
+    "orchestrator": "chatgpt"
+  },
+  "maxRepairCycles": 3,
+  "stopOn": [
+    "critical_finding",
+    "repeated_finding",
+    "scope_violation",
+    "secret_exposure",
+    "production_safety_concern"
+  ],
+  "passRequires": [
+    "ci_all_required_success",
+    "independent_audit_pass",
+    "evidence_complete",
+    "no_unresolved_findings",
+    "human_approval_for_merge"
+  ],
+  "failClosed": true,
+  "branchPolicy": {
+    "taskBranchRequired": true,
+    "neverModify": [
+      "integration/one-jarvis-command-center-ui",
+      "integration/one-jarvis-stage5-dispatcher-state-machine"
+    ],
+    "neverForcePush": true,
+    "neverRebase": true
+  },
+  "productionActions": {
+    "allowed": false,
+    "requireSeparateExplicitApproval": true
+  },
+  "paidServices": {
+    "allowNewSubscription": false,
+    "allowApiBilling": false,
+    "requireExplicitApproval": true
+  },
+  "secrets": {
+    "allowInSource": false,
+    "allowInLogs": false,
+    "allowInArtifacts": false,
+    "allowInChat": false
+  },
+  "workflowSeparation": {
+    "normalCi": true,
+    "longSoakSeparate": true,
+    "chaosSeparate": true
+  },
+  "verdicts": [
+    "PASS",
+    "FAIL",
+    "BLOCKED"
+  ]
+}
