@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://one.example/schemas/one-jarvis-ai-audit-report.schema.json",
+  "$id": "urn:one-jarvis:schemas:ai-audit-report:v1",
   "title": "ONE JARVIS Independent AI Audit Report",
   "type": "object",
   "additionalProperties": false,
@@ -83,10 +83,12 @@
           },
           "evidence": {
             "type": "string",
-            "maxLength": 4000
+            "maxLength": 4000,
+            "minLength": 1
           }
         }
-      }
+      },
+      "minItems": 1
     },
     "findings": {
       "type": "array",
@@ -210,7 +212,21 @@
           "findings": {
             "maxItems": 0
           },
+          "checks": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "result": {
+                  "enum": [
+                    "PASS",
+                    "NOT_APPLICABLE"
+                  ]
+                }
+              }
+            }
+          },
           "ci": {
+            "minItems": 1,
             "items": {
               "properties": {
                 "conclusion": {
