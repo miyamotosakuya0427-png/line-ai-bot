@@ -50,6 +50,7 @@ const server = createServer({
 const activeControllers = new Set();
 const latency = metrics.latencyMs;
 let finished = false;
+let completedCursors = [];
 let startedAtMs = Date.now();
 let versions = [0,0,0];
 const lastEventIds = [0,0,0];
