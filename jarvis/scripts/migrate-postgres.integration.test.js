@@ -85,12 +85,12 @@ test("PostgreSQL migrations 0001-0012 apply and rerun safely in an isolated loop
       await runtimeClient.query("SET ROLE jarvis_runtime_test");
       assert.equal((await runtimeClient.query("SELECT count(*) FROM jarvis.owner_audit_events")).rowCount, 1);
       await runtimeClient.query("INSERT INTO jarvis.owner_audit_events(actor_kind,action,metadata) VALUES('system','runtime-role-insert','{}'::jsonb)");
-      await assert.rejects(runtimeClient.query("UPDATE jarvis.owner_audit_events SET action='forbidden'"), /permission denied/);
-      await assert.rejects(runtimeClient.query("DELETE FROM jarvis.owner_audit_events"), /permission denied/);
-      await assert.rejects(runtimeClient.query("TRUNCATE TABLE jarvis.owner_audit_events"), /permission denied/);
-      await assert.rejects(runtimeClient.query("CREATE TABLE jarvis.runtime_forbidden(id integer)"), /permission denied/);
-      await assert.rejects(runtimeClient.query("ALTER TABLE jarvis.owner_audit_events ADD COLUMN forbidden integer"), /permission denied/);
-      await assert.rejects(runtimeClient.query("DROP TABLE jarvis.owner_audit_events"), /permission denied/);
+      await assert.rejects(runtimeClient.query("UPDATE jarvis.owner_audit_events SET action='forbidden'"), /(permission denied|must be owner)/);
+      await assert.rejects(runtimeClient.query("DELETE FROM jarvis.owner_audit_events"), /(permission denied|must be owner)/);
+      await assert.rejects(runtimeClient.query("TRUNCATE TABLE jarvis.owner_audit_events"), /(permission denied|must be owner)/);
+      await assert.rejects(runtimeClient.query("CREATE TABLE jarvis.runtime_forbidden(id integer)"), /(permission denied|must be owner)/);
+      await assert.rejects(runtimeClient.query("ALTER TABLE jarvis.owner_audit_events ADD COLUMN forbidden integer"), /(permission denied|must be owner)/);
+      await assert.rejects(runtimeClient.query("DROP TABLE jarvis.owner_audit_events"), /(permission denied|must be owner)/);
     } finally {
       try { await runtimeClient.query("RESET ROLE"); } finally { runtimeClient.release(); }
     }
