@@ -60,7 +60,7 @@ test("audit insert failure rolls back and exposes only a safe error code", async
 });
 
 test("system and legacy actors are explicitly distinguished", async () => {
-  const { store, statements } = fixture();
+  const { store, transactions, statements } = fixture();
   await transactions.withTransaction(async client => {
     await store.appendSystemEvent({ client, action: "system.reconcile", metadata: { status: "ok" } });
     await store.appendLegacyEvent({ client, action: "legacy.owner.action", requestId: "legacy-1", metadata: {} });
