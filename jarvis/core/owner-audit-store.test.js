@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createOwnerAuditStore, validateMetadata } = require("./owner-audit-store");
+const { createPostgresTransactionRunner } = require("./postgres-transaction");
 
 function fixture({ failInsert = false } = {}) {
   const statements = [];
@@ -16,8 +17,9 @@ function fixture({ failInsert = false } = {}) {
   };
   const pool = { async connect() { return client; } };
   const identity = Object.freeze({ issuer: "https://issuer.example", subject: "owner-subject-1", requestId: "req-1" });
-  const store = createOwnerAuditStore({ pool, isVerifiedIdentity: value => value === identity });
-  return { store, identity, statements };
+  const transactions = createPostgresTransactionRunner(pool);
+  const store = createOwnerAuditStore({ isVerifiedIdentity: value => value === identity, isTransactionClient: transactions.isTransactionClient });
+  return { store, transactions, identity, statements };
 }
 
 test("metadata allowlist, size, depth and sensitive values fail closed", () => {
@@ -30,9 +32,9 @@ test("metadata allowlist, size, depth and sensitive values fail closed", () => {
 });
 
 test("Owner audit accepts only a verifier-issued identity and a transaction client", async () => {
-  const { store, identity, statements } = fixture();
+  const { store, transactions, identity, statements } = fixture();
   await assert.rejects(store.appendOwnerEvent({ client: {}, identity, action: "owner.approve" }), /TRANSACTION_REQUIRED/);
-  await store.withTransaction(async client => {
+  await transactions.withTransaction(async client => {
     await assert.rejects(store.appendOwnerEvent({
       client,
       identity: { issuer: identity.issuer, subject: identity.subject, requestId: identity.requestId },
@@ -46,8 +48,8 @@ test("Owner audit accepts only a verifier-issued identity and a transaction clie
 });
 
 test("audit insert failure rolls back and exposes only a safe error code", async () => {
-  const { store, identity, statements } = fixture({ failInsert: true });
-  await assert.rejects(store.withTransaction(client =>
+  const { store, transactions, identity, statements } = fixture({ failInsert: true });
+  await assert.rejects(transactions.withTransaction(client =>
     store.appendOwnerEvent({ client, identity, action: "owner.approve", metadata: {} })
   ), /OWNER_AUDIT_WRITE_FAILED/);
   assert.ok(statements.some(x => x.sql === "ROLLBACK"));
@@ -56,7 +58,7 @@ test("audit insert failure rolls back and exposes only a safe error code", async
 
 test("system and legacy actors are explicitly distinguished", async () => {
   const { store, statements } = fixture();
-  await store.withTransaction(async client => {
+  await transactions.withTransaction(async client => {
     await store.appendSystemEvent({ client, action: "system.reconcile", metadata: { status: "ok" } });
     await store.appendLegacyEvent({ client, action: "legacy.owner.action", requestId: "legacy-1", metadata: {} });
   });
