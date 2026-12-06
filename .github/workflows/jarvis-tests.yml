@@ -50,3 +50,82 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: npm test
+
+  android-debug-build:
+    name: Android native debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jarvis/private-app-native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install app dependencies
+        run: npm install --no-audit --no-fund --package-lock=false
+
+      - name: Generate Android native project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build Android debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+  ios-simulator-build:
+    name: iOS Simulator native build (unsigned)
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: jarvis/private-app-native
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Show Apple build toolchain
+        run: |
+          xcodebuild -version
+          pod --version
+
+      - name: Install app dependencies
+        run: npm install --no-audit --no-fund --package-lock=false
+
+      - name: Generate iOS native project
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods dependencies
+        run: pod install --project-directory=ios
+
+      - name: Build iOS Simulator app without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          workspace="$(find ios -maxdepth 2 -name '*.xcworkspace' -print -quit)"
+          test -n "$workspace"
+          scheme_file="$(find ios -path '*/xcshareddata/xcschemes/*.xcscheme' -print -quit)"
+          test -n "$scheme_file"
+          scheme="$(basename "$scheme_file" .xcscheme)"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/one-jarvis-ios-derived" \
+            CODE_SIGNING_ALLOWED=NO \
+            build

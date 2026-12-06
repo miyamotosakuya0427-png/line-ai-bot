@@ -8,9 +8,11 @@ PR #88 branch：feature/one-jarvis-private-app-pwa-20261126
 
 ## 1. 結論
 
-**第7工程：部分完了。** Mac・Android実機を必要としないビルド検証の入口として、GitHub ActionsにAndroid Debug APKビルドとiOS Simulator unsigned buildの2ジョブを追加した。これにより、Linux/Macのクラウド実行環境でネイティブプロジェクト生成とコンパイル可否を自動確認できる設計にした。
+**第7工程：部分完了。** 既存のGitHub Actions workflow `.github/workflows/jarvis-tests.yml` にAndroid Debug APKビルドとiOS Simulator unsigned buildの2ジョブを統合した。Mac・Android実機なしでも、GitHub-hosted Linux/macOS runner上でネイティブプロジェクト生成とコンパイル可否を自動確認する構成にした。
 
-このワークフローの追加は、KWSエンジンやネイティブ音声処理の完成を意味しない。実行結果はこのコミット後のCIで別途確認する。iPhoneへの署名済みインストール、Android実機テスト、ロック画面動作は未達。
+当初は新規workflowファイルをPRブランチに追加したが、PRブランチだけに存在するworkflowの初回起動に依存しないよう、既にCI実績のある既存workflowへ統合し、新規workflowファイルは同じ修正コミットで削除する。CIの実行結果は統合後HEADのRun IDを確認して判定する。
+
+この変更はKWSエンジンやネイティブ音声処理の完成を意味しない。iPhoneへの署名済みインストール、Android実機テスト、ロック画面動作は未達。
 
 ## 2. 最新GitHub監査
 
@@ -18,37 +20,35 @@ PR #88 branch：feature/one-jarvis-private-app-pwa-20261126
 - State：Open
 - Draft：true
 - Merged：false
-- Mergeable：true
-- HEAD：9473f3db932efa41db0d7ae2697452659df5354d
+- HEAD（第7工程修正前）：9473f3db932efa41db0d7ae2697452659df5354d
 - Base branch：integration/one-jarvis-command-center-ui
 - PR APIのbase SHA：1f279f1fe295c76d41c7c964309ee32ecc964cda
 - ベースブランチの現在HEAD：4a8d0dbb08ee30401bafa0981cf001d34709e33d
 
-PRのbase SHAとベースブランチ現在HEADに差がある。スタックPR構成を保持し、今回Rebaseやbase変更は行わない。統合前に親PRの最新状態と差分を再監査する。
+PR base SHAとベースブランチ現在HEADには差がある。比較結果はbase current HEADに対してahead 40 / behind 21、merge-baseはf6120e0da0d959eadc009e4b069079be25443a14。これは親PR #78に積み上げたブランチが親側の後続コミットをまだ取り込んでいないことを示す。今回はRebase・base変更をせず、親PR統合前に再監査する。
 
 ### PR #78
 - State：Open
 - Draft：true
 - Merged：false
-- Mergeable：true
 - HEAD：4a8d0dbb08ee30401bafa0981cf001d34709e33d
 - Base branch：integration/one-jarvis-stage5-dispatcher-state-machine
 - Base SHA：8ae79283f1b12025e395e2b5ff28efb8ce16e68f
 
 ### ファイル重複
-- PR #88：28 files
+- PR #88：30 files（第7工程追加後）
 - PR #78：52 files
 - 同一変更パス：0 files
 
 ## 3. 第6工程HEADのCI実績
 
-PR #88 HEAD 9473f3db932efa41db0d7ae2697452659df5354d に対して確認した。
+PR #88 HEAD 9473f3db932efa41db0d7ae2697452659df5354dに対して確認した。
 
 - JARVIS tests：Run 47601432042 / Job 145930307454 / success
 - ONE JARVIS tests：Run 47601432094 / Job 145930307852 / success
 - private-native-contract：Run 47601432094 / Job 145930307541 / success
 
-Combined legacy commit statusは空配列だったが、上記GitHub Actions workflow runs / jobsは個別にcompleted/successを確認した。新しいビルドワークフローの結果とは混同しない。
+これは第6工程HEADのテスト結果であり、第7工程の新しいビルドジョブ成功とは区別する。
 
 ## 4. アプリ構成の現状
 
@@ -70,9 +70,9 @@ app.config.jsはiOSのUIBackgroundModes audio、AndroidのRECORD_AUDIO / FOREGRO
 
 App.jsは明示的な同意と開始操作を要求し、PCM callbackをJavaScriptへ登録しない。現状は音声取得APIの試作であり、ウェイクワード検出器ではない。
 
-## 5. 追加したビルド基盤
+## 5. 統合したビルド基盤
 
-追加ファイル：.github/workflows/private-app-native-build.yml
+変更ファイル：.github/workflows/jarvis-tests.yml
 
 ### Android
 - GitHub-hosted ubuntu-latest
@@ -92,15 +92,14 @@ App.jsは明示的な同意と開始操作を要求し、PCM callbackをJavaScri
 - CODE_SIGNING_ALLOWED=NO
 
 ### 安全性
-- permissionsはcontents: readのみ
+- workflow permissionsはcontents: readのみ
 - GitHub Actionsの読み取り専用Checkout
 - Apple署名、Provisioning Profile、App Store Connect、EAS資格情報を使用しない
 - APIキー・証明書・秘密値なし
 - デプロイ・ストア送信・実機配布なし
 - Android APKはdebug buildであり、社員配布用のrelease署名済み成果物ではない
 - iOS成果物はSimulator向けunsigned buildであり、iPhone実機へインストールできる署名済みIPAではない
-
-このワークフローはPR #88の変更パスに対して起動する。CIの実際の成功はコミット後のRun IDを確認してから判定する。
+- 新規の重複workflowファイルは追加せず、既存workflowへ統合する
 
 ## 6. クラウドビルド方式の比較
 
@@ -120,8 +119,8 @@ Appleの無料Personal TeamではXcodeから本人の実機にインストール
 - Swift AVAudioEngine / AVAudioSession lifecycle：未実装
 - Android実機・エミュレーター試験：未実施
 - iPhone実機でのネイティブアプリ試験：未実施
-- iOS Simulator build：新規workflow実行待ち
-- Android Gradle build：新規workflow実行待ち
+- iOS Simulator build：統合後workflow実行待ち
+- Android Gradle build：統合後workflow実行待ち
 - 社員認証・実際のIdP・APIセッション接続：未達
 - package-lockがないため依存解決は完全固定ではない。リリース前にロックファイルを生成・コミットし、再現性を上げる必要がある。
 
@@ -150,6 +149,6 @@ Appleの無料Personal TeamではXcodeから本人の実機にインストール
 
 ## 10. 第7工程判定
 
-**部分完了。** MacなしでiOS Simulator buildを試すmacOS CIと、Android debug buildを試すLinux CIを追加した。これによりビルド基盤の入口は用意できた。実際のビルド成功は新規CI結果が出るまで未確認であり、iPhone実機配布・Android実機試験・日本語KWSは引き続き未達。
+**部分完了。** MacなしでiOS Simulator buildを試すmacOS CIと、Android debug buildを試すLinux CIを既存のGitHub Actions workflowに統合した。実際のビルド成功は統合後HEADのCI結果が出るまで未確認であり、iPhone実機配布・Android実機試験・日本語KWSは引き続き未達。
 
-次の工程では、新規CIのログを読み、失敗した場合は原因を切り分けて修正する。署名や有料契約が必要な場合は承認待ちとする。
+次工程では統合後CIのログを確認し、失敗した場合は原因を切り分けて修正する。署名や有料契約が必要な場合は承認待ちとする。
