@@ -57,31 +57,12 @@ function validText(value, max, code) {
   return value.trim();
 }
 
-function createOwnerAuditStore({ pool, isVerifiedIdentity } = {}) {
-  if (!pool || typeof pool.connect !== "function") throw new Error("PostgreSQL pool is required");
+function createOwnerAuditStore({ isVerifiedIdentity, isTransactionClient } = {}) {
   if (typeof isVerifiedIdentity !== "function") throw new Error("OIDC identity verifier is required");
-  const transactionClients = new WeakSet();
-
-  async function withTransaction(callback) {
-    if (typeof callback !== "function") throw new Error("Transaction callback is required");
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      transactionClients.add(client);
-      const result = await callback(client);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      try { await client.query("ROLLBACK"); } catch {}
-      throw error;
-    } finally {
-      transactionClients.delete(client);
-      client.release();
-    }
-  }
+  if (typeof isTransactionClient !== "function") throw new Error("PostgreSQL transaction client verifier is required");
 
   async function appendEvent({ client, actorKind, identity = null, requestId = null, action, metadata = {} } = {}) {
-    if (!client || !transactionClients.has(client)) throw new Error("OWNER_AUDIT_TRANSACTION_REQUIRED");
+    if (!client || !isTransactionClient(client)) throw new Error("OWNER_AUDIT_TRANSACTION_REQUIRED");
     const safeAction = validText(action, 120, "OWNER_AUDIT_ACTION_INVALID");
     const encodedMetadata = validateMetadata(metadata);
     let issuer = null;
@@ -113,7 +94,6 @@ function createOwnerAuditStore({ pool, isVerifiedIdentity } = {}) {
   }
 
   return Object.freeze({
-    withTransaction,
     appendEvent,
     appendOwnerEvent(input = {}) {
       return appendEvent({ ...input, actorKind: "oidc_owner" });
