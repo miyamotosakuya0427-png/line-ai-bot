@@ -57,6 +57,10 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
     function releaseClient(client,error){
       if(!client||client.__oneJarvisReleased)return;
       client.__oneJarvisReleased=true;
+      // pg.Client may emit a final socket error after release(error) starts
+      // destroying it. Keep a terminal listener so that late errors cannot
+      // become an uncaught EventEmitter "error" and crash the SSE process.
+      if(error)client.on("error",()=>{});
       try{client.release(error||undefined);}catch{}
     }
     function onNotification(message){
@@ -67,7 +71,7 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
     function failClient(client,error){
       if(closed||client!==activeClient)return;
       activeClient=null;
-      metrics.listenerCount=0;
+      metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
       removeClient(client);
       releaseClient(client,error||new Error("PostgreSQL LISTEN connection ended"));
       wake(0);
@@ -87,7 +91,6 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
         retryTimer=null;
         void register(true);
       },backoff(retryCount));
-      retryTimer.unref?.();
     }
     async function register(isReconnect){
       if(closed||reconnecting||activeClient)return;
@@ -108,7 +111,7 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
           removeClient(client);releaseClient(client);return;
         }
         metrics.listenRegistrationSuccesses++;
-        metrics.listenerCount=1;
+        metrics.listenerCount++;
         if(isReconnect){
           metrics.reconnectDurationMs+=Date.now()-attemptStarted;
           retryCount=0;
@@ -126,12 +129,11 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
           releaseClient(client,error);
         }
         if(!initialSettled&&retryCount>=maxRetries){initialSettled=true;initialReject(new Error("PostgreSQL LISTEN registration failed"));}
-        else scheduleReconnect();
       }finally{
       reconnecting=false;
-      // A retry timer can fire while a slow connect/query is still unwinding.
-      // Re-arm it here rather than silently losing the bounded retry sequence.
-      if(!closed&&!activeClient&&!retryTimer&&retryCount>0)scheduleReconnect();
+      // Schedule only after the current registration attempt has unwound.
+      // This also starts the initial-failure retry sequence (retryCount is 0).
+      if(!closed&&!activeClient&&!retryTimer)scheduleReconnect();
     }
     }
     const onPoolError=()=>{
@@ -154,7 +156,8 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
         closed=true;
         if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}
         pool.removeListener?.("error",onPoolError);
-        const client=activeClient;activeClient=null;metrics.listenerCount=0;
+        const client=activeClient;activeClient=null;
+        if(client)metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
         if(client){
           removeClient(client);
           try{await client.query("UNLISTEN jarvis_task_events");}catch{}
