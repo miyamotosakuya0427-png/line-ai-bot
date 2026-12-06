@@ -14,7 +14,8 @@ function token(claimOverrides={},headerOverrides={},signingKey=privateKey){
  return input+"."+crypto.sign("RSA-SHA256",Buffer.from(input),signingKey).toString("base64url");
 }
 function verifier({resolveJwks=async()=>({keys:[jwk]})}={}){
- return createOwnerOidcVerifier({issuer:"https://mock-idp.example/",audience:"one-jarvis-test-client",ownerGroup:"one-jarvis-owners",groupClaim:"groups",jwksUri:"https://mock-idp.example/.well-known/jwks.json",resolveJwks,clock:()=>now,allowedAlgorithms:["RS256"]});
+ const raw=createOwnerOidcVerifier({issuer:"https://mock-idp.example/",audience:"one-jarvis-test-client",ownerGroup:"one-jarvis-owners",groupClaim:"groups",jwksUri:"https://mock-idp.example/.well-known/jwks.json",resolveJwks,clock:()=>now,allowedAlgorithms:["RS256"]});
+ return {...raw,verify:(jwt,options={})=>raw.verify(jwt,{requestId:"test-request",...options})};
 }
 
 test("Owner OIDC verifies signed Mock IdP JWT and returns only verified issuer and subject",async()=>{
@@ -95,4 +96,13 @@ test("Owner OIDC bounds JWKS response size and rejects unsafe endpoint URL compo
   authorizationEndpoint:"https://mock-idp.example/authorize#fragment",clientId:"client",
   redirectUri:"https://jarvis.example/callback"
  }),/Invalid OIDC authorization configuration/);
+});
+
+test("OIDC verifier requires request_id and brands only identities it issued",async()=>{
+ const check=verifier();
+ const raw=createOwnerOidcVerifier({issuer:"https://mock-idp.example/",audience:"one-jarvis-test-client",ownerGroup:"one-jarvis-owners",groupClaim:"groups",jwksUri:"https://mock-idp.example/.well-known/jwks.json",resolveJwks:async()=>({keys:[jwk]}),clock:()=>now,allowedAlgorithms:["RS256"]});
+ await assert.rejects(raw.verify(token(),{expectedNonce:"nonce-expected"}),/request ID is required/);
+ const identity=await check.verify(token(),{expectedNonce:"nonce-expected",requestId:"request-123"});
+ assert.equal(check.isVerifiedIdentity(identity),true);
+ assert.equal(check.isVerifiedIdentity({...identity}),false);
 });
