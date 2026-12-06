@@ -13,7 +13,8 @@ const MIGRATION_FILES = Object.freeze([
   "0008_worker_scope_grants.sql",
   "0009_task_event_outbox.sql",
   "0010_task_registry_agent_revocations.sql",
-  "0011_owner_audit_identity.sql"
+  "0011_owner_audit_identity.sql",
+  "0012_owner_audit_request_action_unique.sql"
 ]);
 const MIGRATION_LOCK_KEY = 0x4f4e454a; // "ONEJ"
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -84,7 +85,7 @@ async function runMigrations({ pool, migrationDir = path.join(__dirname, "..", "
   if (!pool || typeof pool.connect !== "function") throw new Error("PostgreSQL pool is required");
   if (!Array.isArray(files) || files.length !== MIGRATION_FILES.length ||
       files.some((file, index) => file !== MIGRATION_FILES[index])) {
-    throw new Error("The complete ordered ONE JARVIS migration set 0001-0011 is required");
+    throw new Error("The complete ordered ONE JARVIS migration set 0001-0012 is required");
   }
 
   const client = await pool.connect();
