@@ -44,6 +44,7 @@ function createOwnerOidcVerifier({issuer,audience,ownerGroup,groupClaim="groups"
   if(!Array.isArray(allowedAlgorithms)||allowedAlgorithms.length<1||allowedAlgorithms.some(alg=>!ALLOWED_ALGORITHMS.has(alg))||new Set(allowedAlgorithms).size!==allowedAlgorithms.length)throw new Error("Owner OIDC signing algorithm allowlist is invalid");
   if(!Number.isInteger(clockSkewMs)||clockSkewMs<0||clockSkewMs>300000||!Number.isInteger(cacheMs)||cacheMs<1000||cacheMs>3600000||!Number.isInteger(maxJwksBytes)||maxJwksBytes<1024||maxJwksBytes>262144)throw new Error("Owner OIDC timing or JWKS size configuration is invalid");
   let cached=null,cachedAt=0;
+  const verifiedIdentities=new WeakSet();
   async function loadJwks(forceRefresh=false){
     const now=clock();
     if(!forceRefresh&&cached&&now-cachedAt<cacheMs)return cached;
@@ -57,6 +58,7 @@ function createOwnerOidcVerifier({issuer,audience,ownerGroup,groupClaim="groups"
     return cached;
   }
   async function verify(token,{expectedNonce=null,requestId=null}={}){
+    if(typeof requestId!=="string"||!requestId.trim()||requestId.length>128)throw new Error("Owner OIDC request ID is required");
     if(typeof token!=="string"||token.length>16384)throw new Error("Owner OIDC token is invalid");
     const parts=token.split(".");
     if(parts.length!==3)throw new Error("Owner OIDC token is malformed");
@@ -87,8 +89,10 @@ function createOwnerOidcVerifier({issuer,audience,ownerGroup,groupClaim="groups"
     if(typeof expectedNonce!=="string"||!expectedNonce.trim()||!safeEqual(claims.nonce,expectedNonce))throw new Error("Owner OIDC nonce mismatch");
     const groups=claims[groupClaim];
     if(!(groups===ownerGroup||(Array.isArray(groups)&&groups.includes(ownerGroup))))throw new Error("Owner OIDC group authorization denied");
-    return Object.freeze({issuer:claims.iss,subject:claims.sub,requestId:typeof requestId==="string"&&requestId.length<=128?requestId:null});
+    const identity=Object.freeze({issuer:claims.iss,subject:claims.sub,requestId});
+    verifiedIdentities.add(identity);
+    return identity;
   }
-  return {verify};
+  return {verify,isVerifiedIdentity(identity){return Boolean(identity&&typeof identity==="object"&&verifiedIdentities.has(identity));}};
 }
 module.exports={ALLOWED_ALGORITHMS,createPkceLoginRequest,validateOidcCallback,createOwnerOidcVerifier};
