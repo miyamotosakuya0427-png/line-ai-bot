@@ -46,7 +46,7 @@ function assertLoopbackTarget(connectionString) {
 
 function validateMigration(filename, sql) {
   if (typeof filename !== "string" || !MIGRATION_FILES.includes(filename)) {
-    throw new Error("Migration filename is not in the fixed 0001-0011 allowlist");
+    throw new Error("Invalid migration filename; fixed 0001-0012 allowlist required");
   }
   if (typeof sql !== "string" || !sql.trim()) throw new Error("Migration SQL is empty");
 }
