@@ -80,7 +80,7 @@ test("runner serializes with a session advisory lock and skips recorded migratio
     pool: { async connect() { return client; } },
     migrationDir: "/nonexistent-unused-migrations"
   });
-  assert.equal(result.count, 11);
+  assert.equal(result.count, 12);
   assert.equal(result.skipped.length, 12);
   assert.equal(result.applied.length, 0);
   assert.deepEqual(calls[0], { sql: "SELECT pg_advisory_lock($1)", params: [MIGRATION_LOCK_KEY] });
