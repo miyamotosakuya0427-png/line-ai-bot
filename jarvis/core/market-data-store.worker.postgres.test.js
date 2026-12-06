@@ -110,10 +110,15 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
   const pool = new Pool({ connectionString: testDatabaseUrl, max: 8 });
   const migrationsDir = path.join(__dirname, "..", "migrations");
   try {
-    try {
+    const auditRole = await pool.query(
+      "SELECT 1 FROM pg_roles WHERE rolname = $1",
+      ["jarvis_audit_readonly"]
+    );
+    if (auditRole.rowCount === 0) {
+      // The isolated localhost CI database is disposable and uses its test admin.
+      // Avoid issuing CREATE ROLE when the prerequisite already exists, since
+      // PostgreSQL checks CREATEROLE even for an attempted duplicate role.
       await pool.query("CREATE ROLE jarvis_audit_readonly NOLOGIN");
-    } catch (error) {
-      if (error.code !== "42710") throw error;
     }
     await pool.query("CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY)");
     for (const file of ["002_market_data_quality.sql", "003_market_data_license_and_currency.sql", "004_market_data_raw_provenance.sql"]) {
