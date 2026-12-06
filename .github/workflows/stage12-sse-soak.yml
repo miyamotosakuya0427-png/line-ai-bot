@@ -66,6 +66,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: one-jarvis-stage12-sse-soak
-          path: jarvis/stage12-sse-metrics.json
+          path: stage12-sse-metrics.json
           if-no-files-found: ignore
           retention-days: 7
