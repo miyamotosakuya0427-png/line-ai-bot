@@ -73,7 +73,8 @@ test("PostgreSQL migrations 0001-0012 apply and rerun safely in an isolated loop
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM jarvis.owner_audit_business_fixture")).rows[0].n, 0);
 
     // Provision and verify the least-privilege runtime role only in this isolated test DB.
-    await pool.query("DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='jarvis_runtime_test') THEN CREATE ROLE jarvis_runtime_test NOLOGIN; END IF; END $");
+    const runtimeRoleExists = await pool.query("SELECT 1 FROM pg_roles WHERE rolname='jarvis_runtime_test'");
+    if (runtimeRoleExists.rowCount === 0) await pool.query("CREATE ROLE jarvis_runtime_test NOLOGIN");
     await pool.query("GRANT USAGE ON SCHEMA jarvis TO jarvis_runtime_test");
     await pool.query("GRANT SELECT, INSERT ON TABLE jarvis.owner_audit_events TO jarvis_runtime_test");
     await pool.query("GRANT USAGE, SELECT ON SEQUENCE jarvis.owner_audit_events_audit_event_id_seq TO jarvis_runtime_test");
