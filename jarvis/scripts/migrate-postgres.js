@@ -65,10 +65,7 @@ async function applyMigrationOnClient(client, filename, sql) {
 
 async function applyMigration(pool, filename, sql) {
   if (!pool || typeof pool.connect !== "function") throw new Error("PostgreSQL pool is required");
-  if (typeof filename !== "string" || !/^[0-9]{4}_[a-z0-9_]+\.sql$/.test(filename)) {
-    throw new Error("Invalid migration filename");
-  }
-  if (typeof sql !== "string" || !sql.trim()) throw new Error("Migration SQL is empty");
+  validateMigration(filename, sql);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
