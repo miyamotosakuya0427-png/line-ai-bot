@@ -52,6 +52,7 @@ const latency = metrics.latencyMs;
 let finished = false;
 let startedAtMs = Date.now();
 let versions = [0,0,0];
+const lastEventIds = [0,0,0];
 const resourceSamples = [];
 let lastSampleAtMs = startedAtMs;
 let previousCpuUsage = process.cpuUsage();
@@ -76,6 +77,9 @@ function writeMetricsSnapshot(extra = {}) {
       return {samples:a.length,p50:q(.50),p95:q(.95),p99:q(.99)};
     }),
     resourceSamples,
+    lastEventIds,
+    completedConsumerCursors: completedCursors,
+    listenLifecycle: outbox.getMetrics(),
     finishedAt: new Date().toISOString()
   };
   fs.writeFileSync(path.join(__dirname, "..", "stage12-sse-metrics.json"), JSON.stringify(snapshot, null, 2), { mode: 0o600 });
@@ -143,6 +147,7 @@ async function consumeAgent(index, deadline) {
             if (eventCursor <= cursor) { metrics.duplicates[index]++; return; }
             if (eventCursor !== cursor + 1) metrics.cursorGaps[index]++;
             cursor = eventCursor;
+            lastEventIds[index] = cursor;
             metrics.eventsReceived[index]++;
             const created = Date.parse(event.createdAt);
             if (Number.isFinite(created)) { const ms=Math.max(0, Date.now()-created); latency.push(ms); agentLatencyMs[index].push(ms); }
@@ -217,7 +222,8 @@ async function main() {
   }
   finished = true;
   for (const controller of activeControllers) controller.abort();
-  const lastEventIds = await Promise.all(consumers);
+  const completedCursors = await Promise.all(consumers);
+  for(let i=0;i<completedCursors.length;i++)lastEventIds[i]=completedCursors[i];
   await delay(1000);
   const counts = await pool.query(
     "SELECT project_id,conversation_id,count(*)::int AS outbox_rows,max(scope_cursor)::bigint AS max_cursor FROM jarvis.task_event_outbox WHERE project_id LIKE 'stage12-project-%' GROUP BY project_id,conversation_id ORDER BY project_id"
