@@ -20,7 +20,8 @@ function validateMetadata(metadata) {
     if (depth > MAX_DEPTH) throw new Error("OWNER_AUDIT_METADATA_TOO_DEEP");
     if (value === null || typeof value === "boolean") return;
     if (typeof value === "string") {
-      if (value.length > MAX_STRING_LENGTH || SENSITIVE_VALUE.test(value)) throw new Error("OWNER_AUDIT_METADATA_SENSITIVE");
+      if (value.length > MAX_STRING_LENGTH) throw new Error("OWNER_AUDIT_METADATA_STRING_TOO_LONG");
+      if (SENSITIVE_VALUE.test(value)) throw new Error("OWNER_AUDIT_METADATA_SENSITIVE");
       return;
     }
     if (typeof value === "number") {
