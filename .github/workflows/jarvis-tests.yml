@@ -51,9 +51,7 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Generate deterministic npm lockfile
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Install locked dependencies
+      - name: Install committed locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Run private native contract tests
         run: npm test
@@ -67,6 +65,11 @@ jobs:
           echo "$?" > npm-ls.exit
           npx --yes expo-doctor > expo-doctor.txt 2>&1
           echo "$?" > expo-doctor.exit
+          printf 'npm audit exit: '; cat npm-audit.exit
+          node -e 'const a=require("./npm-audit.json"); console.log("npm audit vulnerabilities:", JSON.stringify(a.metadata?.vulnerabilities || {}))'
+          printf 'npm ls exit: '; cat npm-ls.exit
+          printf 'expo-doctor exit: '; cat expo-doctor.exit
+          tail -n 80 expo-doctor.txt
           node <<'NODE'
           const fs = require("node:fs");
           const lock = require("./package-lock.json");
@@ -108,14 +111,14 @@ jobs:
         with:
           name: one-jarvis-dependency-audit
           path: |
-            package-lock.json
-            npm-audit.json
-            npm-audit.exit
-            npm-ls.json
-            npm-ls.exit
-            expo-doctor.txt
-            expo-doctor.exit
-            license-report.json
+            jarvis/private-app-native/package-lock.json
+            jarvis/private-app-native/npm-audit.json
+            jarvis/private-app-native/npm-audit.exit
+            jarvis/private-app-native/npm-ls.json
+            jarvis/private-app-native/npm-ls.exit
+            jarvis/private-app-native/expo-doctor.txt
+            jarvis/private-app-native/expo-doctor.exit
+            jarvis/private-app-native/license-report.json
           if-no-files-found: warn
           retention-days: 30
 
@@ -139,10 +142,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Generate npm lockfile and install locked dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
+      - name: Install committed npm lockfile
+        run: npm ci --no-audit --no-fund
       - name: Record Android build toolchain
         run: |
           node --version
@@ -216,10 +217,8 @@ jobs:
           xcodebuild -version
           pod --version
 
-      - name: Generate npm lockfile and install locked dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --no-audit --no-fund
+      - name: Install committed npm lockfile
+        run: npm ci --no-audit --no-fund
 
       - name: Generate iOS native project
         run: npx expo prebuild --platform ios --no-install
