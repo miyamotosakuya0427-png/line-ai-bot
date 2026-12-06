@@ -64,7 +64,7 @@ test("Owner OIDC refreshes JWKS once when a signing key rotates",async()=>{
  let calls=0;
  const check=createOwnerOidcVerifier({issuer:"https://mock-idp.example/",audience:"one-jarvis-test-client",ownerGroup:"one-jarvis-owners",jwksUri:"https://mock-idp.example/.well-known/jwks.json",clock:()=>now,allowedAlgorithms:["RS256"],resolveJwks:async({forceRefresh})=>{calls++;return{keys:forceRefresh?[rotatedJwk]:[jwk]};}});
  const rotatedToken=token({}, {kid:"mock-key-2"},rotated.privateKey);
- const identity=await check.verify(rotatedToken,{expectedNonce:"nonce-expected"});
+ const identity=await check.verify(rotatedToken,{expectedNonce:"nonce-expected",requestId:"rotation-request"});
  assert.equal(identity.subject,"owner-subject-1");
  assert.equal(calls,2,"unknown kid forces exactly one JWKS refresh");
 });
@@ -87,7 +87,7 @@ test("Owner OIDC bounds JWKS response size and rejects unsafe endpoint URL compo
   issuer:"https://mock-idp.example/",audience:"client",ownerGroup:"owners",
   jwksUri:"https://mock-idp.example/jwks",resolveJwks:async()=>({keys:[jwk],padding:"x".repeat(70000)})
  });
- await assert.rejects(check.verify(token(),{expectedNonce:"nonce-expected"}),/JWKS response is invalid/);
+ await assert.rejects(check.verify(token(),{expectedNonce:"nonce-expected",requestId:"size-request"}),/JWKS response is invalid/);
  assert.throws(()=>createOwnerOidcVerifier({
   issuer:"https://user:pass@mock-idp.example/",audience:"client",ownerGroup:"owners",
   jwksUri:"https://mock-idp.example/jwks",resolveJwks:async()=>({keys:[jwk]})
