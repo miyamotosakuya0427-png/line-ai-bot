@@ -12,9 +12,9 @@ test("migration CLI accepts PostgreSQL loopback targets only", () => {
   assert.throws(() => assertLoopbackTarget("https://localhost/prod"), /PostgreSQL/);
 });
 
-test("migration CLI fixes the complete ordered migration set 0001-0011", async () => {
-  assert.equal(MIGRATION_FILES.length, 11);
-  assert.equal(MIGRATION_FILES.at(-1), "0011_owner_audit_identity.sql");
+test("migration CLI fixes the complete ordered migration set 0001-0012", async () => {
+  assert.equal(MIGRATION_FILES.length, 12);
+  assert.equal(MIGRATION_FILES.at(-1), "0012_owner_audit_request_action_unique.sql");
   await assert.rejects(runMigrations({ pool: { connect() {} }, files: MIGRATION_FILES.slice(0, 9) }), /complete ordered/);
 });
 
@@ -81,7 +81,7 @@ test("runner serializes with a session advisory lock and skips recorded migratio
     migrationDir: "/nonexistent-unused-migrations"
   });
   assert.equal(result.count, 11);
-  assert.equal(result.skipped.length, 11);
+  assert.equal(result.skipped.length, 12);
   assert.equal(result.applied.length, 0);
   assert.deepEqual(calls[0], { sql: "SELECT pg_advisory_lock($1)", params: [MIGRATION_LOCK_KEY] });
   assert.ok(calls.some(call => call.sql === "SELECT pg_advisory_unlock($1)"));
