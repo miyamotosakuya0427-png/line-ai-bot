@@ -49,6 +49,10 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Generate deterministic npm lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
       - run: npm test
 
   android-debug-build:
@@ -71,8 +75,15 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
-      - name: Install app dependencies
-        run: npm install --no-audit --no-fund --package-lock=false
+      - name: Generate npm lockfile and install locked dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
+      - name: Record Android build toolchain
+        run: |
+          node --version
+          java -version
+          npm --version
 
       - name: Generate Android native project
         run: npx expo prebuild --platform android --no-install
@@ -81,7 +92,32 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
+          ./gradlew --no-daemon --version
           ./gradlew --no-daemon assembleDebug
+
+      - name: Android emulator install and launch smoke test
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell monkey -p com.example.onejarvis.ci -c android.intent.category.LAUNCHER 1
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity'
+
+      - name: Upload Android debug APK and lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: one-jarvis-android-debug-and-lock
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            package-lock.json
+          if-no-files-found: warn
+          retention-days: 7
 
   ios-simulator-build:
     name: iOS Simulator native build (unsigned)
@@ -108,8 +144,10 @@ jobs:
           xcodebuild -version
           pod --version
 
-      - name: Install app dependencies
-        run: npm install --no-audit --no-fund --package-lock=false
+      - name: Generate npm lockfile and install locked dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
 
       - name: Generate iOS native project
         run: npx expo prebuild --platform ios --no-install
@@ -135,3 +173,33 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/one-jarvis-ios-derived" \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Boot iPhone Simulator, install and launch app
+        shell: bash
+        run: |
+          set -euo pipefail
+          device_id="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x["name"].startswith("iPhone")))')"
+          xcrun simctl boot "$device_id" || true
+          xcrun simctl bootstatus "$device_id" -b
+          app_path="$RUNNER_TEMP/one-jarvis-ios-derived/Build/Products/Debug-iphonesimulator/ONEJARVIS.app"
+          test -d "$app_path"
+          xcrun simctl install "$device_id" "$app_path"
+          xcrun simctl launch "$device_id" com.example.onejarvis.ci
+
+      - name: Package iOS Simulator app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_path="$RUNNER_TEMP/one-jarvis-ios-derived/Build/Products/Debug-iphonesimulator/ONEJARVIS.app"
+          ditto -c -k --sequesterRsrc --keepParent "$app_path" "$RUNNER_TEMP/one-jarvis-ios-simulator.zip"
+
+      - name: Upload iOS Simulator app and lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: one-jarvis-ios-simulator-and-lock
+          path: |
+            ${{ runner.temp }}/one-jarvis-ios-simulator.zip
+            package-lock.json
+          if-no-files-found: warn
+          retention-days: 7
