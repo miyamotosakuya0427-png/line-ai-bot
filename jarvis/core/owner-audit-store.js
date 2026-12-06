@@ -15,6 +15,7 @@ function validateMetadata(metadata) {
       (Object.getPrototypeOf(metadata) !== Object.prototype && Object.getPrototypeOf(metadata) !== null)) {
     throw new Error("OWNER_AUDIT_METADATA_INVALID");
   }
+  const seen = new WeakSet();
   const visit = (value, depth) => {
     if (depth > MAX_DEPTH) throw new Error("OWNER_AUDIT_METADATA_TOO_DEEP");
     if (value === null || typeof value === "boolean") return;
@@ -27,16 +28,22 @@ function validateMetadata(metadata) {
       return;
     }
     if (Array.isArray(value)) {
+      if (seen.has(value)) throw new Error("OWNER_AUDIT_METADATA_INVALID");
+      seen.add(value);
       for (const entry of value) visit(entry, depth + 1);
+      seen.delete(value);
       return;
     }
     if (typeof value !== "object" || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
       throw new Error("OWNER_AUDIT_METADATA_INVALID");
     }
+    if (seen.has(value)) throw new Error("OWNER_AUDIT_METADATA_INVALID");
+    seen.add(value);
     for (const [key, entry] of Object.entries(value)) {
       if (!ALLOWED_METADATA_KEYS.has(key) || SENSITIVE_KEY.test(key)) throw new Error("OWNER_AUDIT_METADATA_KEY_DENIED");
       visit(entry, depth + 1);
     }
+    seen.delete(value);
   };
   visit(metadata, 0);
   let encoded;
