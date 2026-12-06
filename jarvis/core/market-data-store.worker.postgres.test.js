@@ -6,7 +6,6 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
 const { Worker } = require("node:worker_threads");
-const { Pool } = require("pg");
 const { verifyChain } = require("./market-data-audit");
 const { stable } = require("./market-data-normalizer");
 
@@ -101,6 +100,7 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
   assert.ok(["localhost", "127.0.0.1", "::1"].includes(parsed.hostname),
     "Worker integration tests may only use isolated localhost PostgreSQL");
 
+  const { Pool } = require("pg");
   const schemaName = "stage6_worker_" + crypto.randomUUID().replace(/-/g, "");
   const bootstrapPool = new Pool({ connectionString: databaseUrl, max: 1 });
   await bootstrapPool.query('CREATE SCHEMA "' + schemaName + '"');
@@ -110,10 +110,15 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
   const pool = new Pool({ connectionString: testDatabaseUrl, max: 8 });
   const migrationsDir = path.join(__dirname, "..", "migrations");
   try {
-    try {
+    const auditRole = await pool.query(
+      "SELECT 1 FROM pg_roles WHERE rolname = $1",
+      ["jarvis_audit_readonly"]
+    );
+    if (auditRole.rowCount === 0) {
+      // The isolated localhost CI database is disposable and uses its test admin.
+      // Avoid issuing CREATE ROLE when the prerequisite already exists, since
+      // PostgreSQL checks CREATEROLE even for an attempted duplicate role.
       await pool.query("CREATE ROLE jarvis_audit_readonly NOLOGIN");
-    } catch (error) {
-      if (error.code !== "42710") throw error;
     }
     await pool.query("CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY)");
     for (const file of ["002_market_data_quality.sql", "003_market_data_license_and_currency.sql", "004_market_data_raw_provenance.sql"]) {
@@ -178,6 +183,11 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
       idempotencyKey: "worker-revision-" + sourceId + "-" + i,
       bars: [fixtureBar(sourceId, revisionTime, close)], findings: []
     })));
+    assert.equal(revisions.filter(result => result.inserted === 1).length, 1,
+      "concurrent revision race must create exactly one initial bar");
+    assert.equal(revisions.filter(result => result.revised === 1).length, 1,
+      "concurrent revision race must record exactly one changed-candle revision");
+    counters.success += revisions.filter(result => !result.idempotentReplay).length;
     const revisionRows = await pool.query(
       "SELECT r.revision_no FROM market_bar_revisions r JOIN market_bars b ON b.id=r.bar_id WHERE b.source_id=$1 AND b.open_time_utc=$2 ORDER BY r.revision_no",
       [sourceId, revisionTime]
@@ -265,7 +275,7 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
     }));
 
     const activeWorkerConnections = await pool.query(
-      "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND application_name='one-jarvis-market-data-worker'"
+      "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=current_database() AND application_name IN ('one-jarvis-market-data-worker','one-jarvis-stage6-worker-rollback-probe')"
     );
     assert.equal(Number(activeWorkerConnections.rows[0].count), 0, "worker Pool connections must be closed before parent completion");
     console.log("STAGE6_POOL_CLOSE_EVIDENCE " + JSON.stringify({
@@ -297,7 +307,7 @@ test("independent worker_threads: concurrency, idempotency, revision and audit-c
       ["worker-%-" + sourceId + "%"]
     );
     assert.ok(ownBatches.rows[0].count >= 4);
-    assert.deepEqual(counters, { success: 3, failure: 1, duplicate: 5, retry: 1 });
+    assert.deepEqual(counters, { success: 5, failure: 1, duplicate: 5, retry: 1 });
   } finally {
     await pool.end();
     await bootstrapPool.query('DROP SCHEMA IF EXISTS "' + schemaName + '" CASCADE');
