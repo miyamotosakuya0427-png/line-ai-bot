@@ -25,10 +25,13 @@ function fixture({ failInsert = false } = {}) {
 test("metadata allowlist, size, depth and sensitive values fail closed", () => {
   assert.doesNotThrow(() => validateMetadata({ action: "approve", project_id: "p1", status: "accepted" }));
   assert.throws(() => validateMetadata({ unexpected: "value" }), /KEY_DENIED/);
-  assert.throws(() => validateMetadata({ action: "x".repeat(257) }), /SENSITIVE/);
+  assert.throws(() => validateMetadata({ action: "x".repeat(257) }), /STRING_TOO_LONG/);
   assert.throws(() => validateMetadata({ action: { decision: { status: { reason_code: "x" } } } }), /TOO_DEEP/);
   assert.throws(() => validateMetadata({ resource_id: "Bearer abcdefghijklmnopqrstuvwxyz" }), /SENSITIVE/);
   assert.throws(() => validateMetadata([]), /INVALID/);
+  const cyclic = { action: null }; cyclic.action = cyclic;
+  assert.throws(() => validateMetadata(cyclic), /INVALID/);
+  assert.throws(() => validateMetadata({ action: Array(20).fill("x".repeat(256)) }), /TOO_LARGE/);
 });
 
 test("Owner audit accepts only a verifier-issued identity and a transaction client", async () => {
