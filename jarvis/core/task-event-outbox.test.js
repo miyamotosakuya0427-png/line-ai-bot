@@ -129,7 +129,11 @@ test("destroyed pg Client late socket error is consumed after the application ha
   client.query=async()=>({rows:[]});
   client.release=error=>{
     releaseCount++;
-    if(error)queueMicrotask(()=>client.emit("error",new Error("late socket close")));
+    if(error){
+      // Model pg-pool detaching application error listeners during release.
+      client.removeAllListeners("error");
+      queueMicrotask(()=>client.emit("error",new Error("late socket close")));
+    }
   };
   pool.query=async()=>({rows:[]});pool.connect=async()=>client;
   const outbox=createTaskEventOutbox({pool,listenOptions:{maxRetries:0}});
