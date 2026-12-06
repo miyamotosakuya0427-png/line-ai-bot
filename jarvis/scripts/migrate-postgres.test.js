@@ -6,7 +6,7 @@ const { assertLoopbackTarget, applyMigration, MIGRATION_FILES, MIGRATION_LOCK_KE
 test("migration CLI accepts PostgreSQL loopback targets only", () => {
   assert.equal(assertLoopbackTarget("postgres://postgres:postgres@localhost:5432/jarvis_test").hostname, "localhost");
   assert.equal(assertLoopbackTarget("postgres://postgres:postgres@127.0.0.1:5432/jarvis_test").hostname, "127.0.0.1");
-  assert.throws(() => assertLoopbackTarget("postgres://postgres:postgres@[::1]:5432/jarvis_test"), /loopback/);
+  assert.equal(assertLoopbackTarget("postgres://postgres:postgres@[::1]:5432/jarvis_test").hostname.replace(/^\[|\]$/g, ""), "::1");
   assert.throws(() => assertLoopbackTarget("postgres://user:pass@db.example.com:5432/prod"), /loopback/);
   assert.throws(() => assertLoopbackTarget("postgres://user:pass@localhost:5432/prod?host=db.example.com"), /overrides/);
   assert.throws(() => assertLoopbackTarget("https://localhost/prod"), /PostgreSQL/);
