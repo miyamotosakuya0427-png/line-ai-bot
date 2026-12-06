@@ -55,6 +55,9 @@ jobs:
     name: Android native debug build
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      ONE_JARVIS_ANDROID_PACKAGE: com.example.onejarvis.ci
+      ONE_JARVIS_IOS_BUNDLE_IDENTIFIER: com.example.onejarvis.ci
     defaults:
       run:
         working-directory: jarvis/private-app-native
@@ -84,6 +87,9 @@ jobs:
     name: iOS Simulator native build (unsigned)
     runs-on: macos-26-intel
     timeout-minutes: 45
+    env:
+      ONE_JARVIS_ANDROID_PACKAGE: com.example.onejarvis.ci
+      ONE_JARVIS_IOS_BUNDLE_IDENTIFIER: com.example.onejarvis.ci
     defaults:
       run:
         working-directory: jarvis/private-app-native

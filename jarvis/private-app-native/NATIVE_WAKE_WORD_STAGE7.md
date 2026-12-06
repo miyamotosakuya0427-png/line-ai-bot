@@ -8,11 +8,9 @@ PR #88 branch：feature/one-jarvis-private-app-pwa-20261126
 
 ## 1. 結論
 
-**第7工程：部分完了。** 既存のGitHub Actions workflow `.github/workflows/jarvis-tests.yml` にAndroid Debug APKビルドとiOS Simulator unsigned buildの2ジョブを統合した。Mac・Android実機なしでも、GitHub-hosted Linux/macOS runner上でネイティブプロジェクト生成とコンパイル可否を自動確認する構成にした。
+**第7工程：部分完了。** 既存GitHub Actions workflow `.github/workflows/jarvis-tests.yml` にAndroid Debug APKビルドとiOS Simulator unsigned buildの2ジョブを統合した。Mac・Android実機なしでも、GitHub-hosted Linux/macOS runner上でネイティブプロジェクト生成とコンパイル可否を自動確認する構成にした。
 
-当初は新規workflowファイルをPRブランチに追加したが、PRブランチだけに存在するworkflowの初回起動に依存しないよう、既にCI実績のある既存workflowへ統合し、新規workflowファイルは同じ修正コミットで削除する。CIの実行結果は統合後HEADのRun IDを確認して判定する。
-
-この変更はKWSエンジンやネイティブ音声処理の完成を意味しない。iPhoneへの署名済みインストール、Android実機テスト、ロック画面動作は未達。
+最初のAndroid prebuildでは、Expoのdynamic app configにAndroid package identifierがなく停止した。そこで、CI専用の予約済みexample識別子を環境変数で渡し、app.config.jsがAndroid packageとiOS bundleIdentifierを受け取るように修正した。CI用IDは配布不可のplaceholderであり、正式な会社アプリIDではない。
 
 ## 2. 最新GitHub監査
 
@@ -20,23 +18,24 @@ PR #88 branch：feature/one-jarvis-private-app-pwa-20261126
 - State：Open
 - Draft：true
 - Merged：false
-- HEAD（第7工程修正前）：9473f3db932efa41db0d7ae2697452659df5354d
+- Mergeable：true（最新raw APIのmergeable_stateはunstable）
+- 最新修正前HEAD：9473f3db932efa41db0d7ae2697452659df5354d
 - Base branch：integration/one-jarvis-command-center-ui
 - PR APIのbase SHA：1f279f1fe295c76d41c7c964309ee32ecc964cda
-- ベースブランチの現在HEAD：4a8d0dbb08ee30401bafa0981cf001d34709e33d
+- ベースブランチの現在HEAD：44fc6f26225d214a7b3b42a5e71b5262bf350c19
 
-PR base SHAとベースブランチ現在HEADには差がある。比較結果はbase current HEADに対してahead 40 / behind 21、merge-baseはf6120e0da0d959eadc009e4b069079be25443a14。これは親PR #78に積み上げたブランチが親側の後続コミットをまだ取り込んでいないことを示す。今回はRebase・base変更をせず、親PR統合前に再監査する。
+PR base SHAとベースブランチ現在HEADには差がある。比較時点で親PR #78側が進行していた。スタックPR構成を保持し、Rebase・base変更は行わない。親PR統合前に再監査する。
 
 ### PR #78
 - State：Open
 - Draft：true
 - Merged：false
-- HEAD：4a8d0dbb08ee30401bafa0981cf001d34709e33d
+- HEAD：44fc6f26225d214a7b3b42a5e71b5262bf350c19
 - Base branch：integration/one-jarvis-stage5-dispatcher-state-machine
 - Base SHA：8ae79283f1b12025e395e2b5ff28efb8ce16e68f
 
 ### ファイル重複
-- PR #88：30 files（第7工程追加後）
+- PR #88：29 files（現時点）
 - PR #78：52 files
 - 同一変更パス：0 files
 
@@ -72,12 +71,15 @@ App.jsは明示的な同意と開始操作を要求し、PCM callbackをJavaScri
 
 ## 5. 統合したビルド基盤
 
-変更ファイル：.github/workflows/jarvis-tests.yml
+変更ファイル：
+- .github/workflows/jarvis-tests.yml
+- jarvis/private-app-native/app.config.js
+- jarvis/private-app-native/app-config.test.js
 
 ### Android
 - GitHub-hosted ubuntu-latest
 - Node.js 24
-- npm依存関係インストール
+- CI専用環境変数ONE_JARVIS_ANDROID_PACKAGE=com.example.onejarvis.ci
 - Expo prebuildでAndroidプロジェクトを生成
 - Gradle assembleDebug
 
@@ -85,21 +87,25 @@ App.jsは明示的な同意と開始操作を要求し、PCM callbackをJavaScri
 - GitHub-hosted macos-26-intel
 - Node.js 24
 - Xcode / CocoaPodsバージョン表示
-- npm依存関係インストール
+- CI専用環境変数ONE_JARVIS_IOS_BUNDLE_IDENTIFIER=com.example.onejarvis.ci
 - Expo prebuildでiOSプロジェクトを生成
 - pod install
 - iOS Simulator向けDebug build
 - CODE_SIGNING_ALLOWED=NO
 
+### 識別子の安全性
+- com.example.onejarvis.ci / com.example.onejarvis.devは開発・CI用placeholder
+- これらを会社の本番アプリIDとして使わない
+- 正式なAndroid applicationIdとiOS bundleIdentifierは、所有者承認後に決定する
+- 正式IDの決定前にストア配布・署名済み実機配布をしない
+
 ### 安全性
 - workflow permissionsはcontents: readのみ
-- GitHub Actionsの読み取り専用Checkout
 - Apple署名、Provisioning Profile、App Store Connect、EAS資格情報を使用しない
 - APIキー・証明書・秘密値なし
 - デプロイ・ストア送信・実機配布なし
 - Android APKはdebug buildであり、社員配布用のrelease署名済み成果物ではない
 - iOS成果物はSimulator向けunsigned buildであり、iPhone実機へインストールできる署名済みIPAではない
-- 新規の重複workflowファイルは追加せず、既存workflowへ統合する
 
 ## 6. クラウドビルド方式の比較
 
@@ -112,17 +118,25 @@ Expo公式のFreeプランは月15 Android builds、15 iOS builds、低優先キ
 ### Apple署名・実機配布
 Appleの無料Personal TeamではXcodeから本人の実機にインストールして試せるが、App ID / device / provisioningは7日で期限切れとなり、定期的な再署名・再インストールが必要。MacなしでクラウドからiPhoneへ継続配布する場合、TestFlightやAd Hoc配布などの選択肢にはApple Developer Programの加入が必要になる。現在の加入状態は不明。契約・課金・証明書発行は実施していない。
 
-## 7. 実装・検証の未達
+## 7. CI実行状況と未達
 
-- 日本語「ジャービス」KWSモデル取得・ライセンス確認・SHA-256：未達
-- Kotlin AudioRecord / Foreground Service：未実装
-- Swift AVAudioEngine / AVAudioSession lifecycle：未実装
-- Android実機・エミュレーター試験：未実施
-- iPhone実機でのネイティブアプリ試験：未実施
-- iOS Simulator build：統合後workflow実行待ち
-- Android Gradle build：統合後workflow実行待ち
-- 社員認証・実際のIdP・APIセッション接続：未達
-- package-lockがないため依存解決は完全固定ではない。リリース前にロックファイルを生成・コミットし、再現性を上げる必要がある。
+第7工程修正前の統合workflow：
+- Run 47602320011：JARVIS tests / private-native-contract success
+- Android native debug build：prebuild failure（android.package未指定）
+- iOS Simulator native build：実行中だったため、この時点では結果未確定
+- Run 47602320105：JARVIS tests success
+
+Androidのprebuild失敗はビルド環境不足ではなく、アプリ識別子が未定義だったことが原因。修正後HEADのCIで再検証する。
+
+引き続き未達：
+- 日本語「ジャービス」KWSモデル取得・ライセンス確認・SHA-256
+- Kotlin AudioRecord / Foreground Service
+- Swift AVAudioEngine / AVAudioSession lifecycle
+- Android実機・エミュレーター試験
+- iPhone実機でのネイティブアプリ試験
+- iPhone署名済みインストール
+- 社員認証・実際のIdP・APIセッション接続
+- package-lockがないため依存解決は完全固定ではない。リリース前にロックファイルを生成・コミットする。
 
 ## 8. 費用・アカウント・端末
 
@@ -149,6 +163,6 @@ Appleの無料Personal TeamではXcodeから本人の実機にインストール
 
 ## 10. 第7工程判定
 
-**部分完了。** MacなしでiOS Simulator buildを試すmacOS CIと、Android debug buildを試すLinux CIを既存のGitHub Actions workflowに統合した。実際のビルド成功は統合後HEADのCI結果が出るまで未確認であり、iPhone実機配布・Android実機試験・日本語KWSは引き続き未達。
+**部分完了。** MacなしでiOS Simulator buildを試すmacOS CIと、Android debug buildを試すLinux CIを既存のGitHub Actions workflowに統合した。Android prebuildの失敗原因を特定し、CI専用の仮識別子を環境変数で渡す修正とテストを追加した。修正後HEADのビルド結果はCI完了後に判定する。
 
-次工程では統合後CIのログを確認し、失敗した場合は原因を切り分けて修正する。署名や有料契約が必要な場合は承認待ちとする。
+次工程では修正後CIのログを確認し、失敗した場合は原因を切り分けて修正する。正式アプリID・署名・有料契約が必要な場合は承認待ちとする。
