@@ -7,6 +7,8 @@ function fakePool(){
  const state={events:[],released:0,rowLocks:new Set(),queries:[]};
  async function query(sql,p=[]){
   state.queries.push(sql);
+  if(sql.startsWith("SELECT to_regclass"))return{rows:[{events:"jarvis.events",migrations:"jarvis.schema_migrations"}]};
+  if(sql.startsWith("SELECT EXISTS"))return{rows:[{migration_0002:true,migration_0003:true,append_only_row:true,append_only_truncate:true}]};
   if(sql==="COMMIT"||sql==="ROLLBACK"){state.rowLocks.clear();return{rows:[]};}
   if(sql.includes("FOR UPDATE SKIP LOCKED")&&sql.includes("e.payload->>'status'='running'")){const now=Date.parse(p[0]);const latest=new Map();for(const e of state.events.filter(x=>x.aggregate_type==="job")){const old=latest.get(e.aggregate_id);if(!old||old.aggregate_version<e.aggregate_version)latest.set(e.aggregate_id,e);}const candidate=[...latest.values()].filter(e=>e.payload.status==="running"&&Date.parse(e.payload.lease?.expiresAt||0)<=now&&!state.rowLocks.has(e.aggregate_id)).sort((a,b)=>a.payload.createdAt.localeCompare(b.payload.createdAt))[0];if(!candidate)return{rows:[]};state.rowLocks.add(candidate.aggregate_id);return{rows:[{aggregate_id:candidate.aggregate_id,payload:candidate.payload}]};}
   if(sql.includes("FOR UPDATE SKIP LOCKED")&&sql.includes("e.payload->>'status'='queued'")){const now=Date.parse(p[0]);const latest=new Map();for(const e of state.events.filter(x=>x.aggregate_type==="job")){const old=latest.get(e.aggregate_id);if(!old||old.aggregate_version<e.aggregate_version)latest.set(e.aggregate_id,e);}const candidate=[...latest.values()].filter(e=>e.payload.status==="queued"&&(!e.payload.retryAt||Date.parse(e.payload.retryAt)<=now)&&!state.rowLocks.has(e.aggregate_id)).sort((a,b)=>a.payload.createdAt.localeCompare(b.payload.createdAt))[0];if(!candidate)return{rows:[]};state.rowLocks.add(candidate.aggregate_id);return{rows:[{aggregate_id:candidate.aggregate_id,payload:candidate.payload}]};}
@@ -24,9 +26,11 @@ function fakePool(){
  return{state,async connect(){return{query,release(){state.released++;}}},query,async end(){}};
 }
 
-test("operational store init installs append-only migration after operational indexes",async()=>{
- const pool=fakePool(),{jobs}=createPostgresOperationalStores({pool});
- await jobs.init();
+test("operational init is read-only and explicit migration remains available",async()=>{
+ const pool=fakePool(),stores=createPostgresOperationalStores({pool});
+ await stores.init();
+ assert.equal(pool.state.queries.some(sql=>/^(CREATE|ALTER|DROP|INSERT|UPDATE|DELETE|TRUNCATE|REVOKE|GRANT)/i.test(sql)),false);
+ await stores.migrate();
  const q=pool.state.queries;
  const indexes=q.findIndex(sql=>sql.includes("events_job_idempotency_lookup"));
  const functionSql=q.findIndex(sql=>sql.includes("CREATE OR REPLACE FUNCTION jarvis.reject_event_mutation")&&sql.includes("AS $$")&&sql.includes("END; $$"));
