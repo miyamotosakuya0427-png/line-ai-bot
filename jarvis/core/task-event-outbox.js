@@ -42,7 +42,7 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
   async function listen(onWake) {
     if(typeof onWake!=="function")throw new Error("Notification callback is required");
     let closed=false,activeClient=null,retryTimer=null,retryCount=0,reconnecting=false,initialResolve,initialReject;
-    let initialSettled=false,closePromise=null;
+    let initialSettled=false,closePromise=null,disconnectedAt=null;
     const startedAt=Date.now();
     const initialReady=new Promise((resolve,reject)=>{initialResolve=resolve;initialReject=reject;});
     const wake=cursor=>Promise.resolve().then(()=>onWake(cursor)).catch(()=>{});
@@ -71,6 +71,7 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
     function failClient(client,error){
       if(closed||client!==activeClient)return;
       activeClient=null;
+      if(disconnectedAt===null)disconnectedAt=Date.now();
       metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
       removeClient(client);
       releaseClient(client,error||new Error("PostgreSQL LISTEN connection ended"));
@@ -95,7 +96,6 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
     async function register(isReconnect){
       if(closed||reconnecting||activeClient)return;
       reconnecting=true;
-      const attemptStarted=Date.now();
       metrics.listenRegistrations++;
       let client;
       try{
@@ -113,7 +113,8 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
         metrics.listenRegistrationSuccesses++;
         metrics.listenerCount++;
         if(isReconnect){
-          metrics.reconnectDurationMs+=Date.now()-attemptStarted;
+          if(disconnectedAt!==null)metrics.reconnectDurationMs+=Date.now()-disconnectedAt;
+          disconnectedAt=null;
           retryCount=0;
         }
         if(!initialSettled){initialSettled=true;initialResolve();}
