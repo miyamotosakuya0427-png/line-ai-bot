@@ -1,0 +1,61 @@
+name: ONE JARVIS Owner Audit PostgreSQL 16/18
+
+on:
+  push:
+    branches:
+      - feature/one-jarvis-stage23-owner-audit-integration-20261206
+    paths:
+      - "jarvis/**"
+      - ".github/workflows/one-jarvis-owner-audit-postgres.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-jarvis-owner-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres-integration:
+    name: PostgreSQL ${{ matrix.postgres }} Owner Audit and Migration Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jarvis_migration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d jarvis_migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: jarvis
+    env:
+      JARVIS_MIGRATION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jarvis_migration_test
+      JARVIS_ALLOW_TEST_SCHEMA_RESET: "yes"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install isolated test dependencies
+        run: npm install --ignore-scripts
+      - name: Syntax-check migration and audit modules
+        run: |
+          node --check scripts/migrate-postgres.js
+          node --check core/owner-audit-store.js
+          node --check core/owner-oidc.js
+      - name: Run complete unit and PostgreSQL migration tests
+        run: npm test
