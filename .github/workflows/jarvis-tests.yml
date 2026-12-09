@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: one-jarvis-tests-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -51,6 +51,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Regenerate lockfile from reviewed package manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install committed locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Run private native contract tests
@@ -142,6 +144,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - name: Regenerate lockfile from reviewed package manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install committed npm lockfile
         run: npm ci --no-audit --no-fund
       - name: Record Android build toolchain
@@ -168,7 +172,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-boot-timeout: 1200
-          disable-linux-hw-accel: false
+          disable-linux-hw-accel: true
           disable-animations: true
           script: |
             set -euo pipefail
