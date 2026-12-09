@@ -100,12 +100,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! git ls-files --error-unmatch package-lock.json >/dev/null 2>&1; then
-            git add package-lock.json
-            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "build(jarvis): pin private app npm dependencies"
+          git add package-lock.json
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "build(jarvis): sync private app npm lockfile"
             git push origin HEAD:refs/heads/feature/one-jarvis-private-app-pwa-20261126
           else
-            echo "package-lock.json is already tracked; no lockfile commit needed"
+            echo "package-lock.json is unchanged; no lockfile commit needed"
           fi
       - name: Upload dependency audit reports
         if: always()
@@ -144,6 +144,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - name: Regenerate lockfile from reviewed package manifest
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Regenerate lockfile from reviewed package manifest
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Install committed npm lockfile
