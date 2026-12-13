@@ -54,6 +54,11 @@ function policyAllows(provider, action) {
     p.automationMode !== "manual_only" && dateOnly(p.termsReviewedAt) &&
     Array.isArray(p.allowedActions) && p.allowedActions.includes(action));
 }
+function validRouteResult(result, criteria) {
+  return Boolean(result && Number.isFinite(result.minutes) && result.minutes >= 0 && result.minutes <= criteria.maxDriveMinutes &&
+    Number.isFinite(result.distanceKm) && result.distanceKm >= 0 && text(result.source, 120) &&
+    typeof result.checkedAt === "string" && Number.isFinite(Date.parse(result.checkedAt)));
+}
 function normalizePrice(value, currency) {
   if (!value || !Number.isFinite(value.amount) || value.amount < 0 || value.currency !== currency ||
       value.taxIncluded !== true || value.feesIncluded !== true) return null;
@@ -75,8 +80,6 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     const price = normalizePrice(offer.totalPrice, criteria.currency);
     return text(offer.id, 160) && text(offer.title, 300) && offer.available === true &&
       price && price.amount <= criteria.maxTotalPrice &&
-      Number.isFinite(offer.driveMinutes) && offer.driveMinutes >= 0 && offer.driveMinutes <= criteria.maxDriveMinutes &&
-      Number.isFinite(offer.distanceKm) && offer.distanceKm >= 0 && text(offer.routeEvidence && offer.routeEvidence.source, 120) && text(offer.routeEvidence && offer.routeEvidence.checkedAt, 80) &&
       criteria.lodgingTypes.includes(offer.lodgingType) &&
       safeUrl(offer.listingUrl) && text(offer.cancellationPolicy, 2000) &&
       PAYMENT_MODES.has(offer.paymentMode);
@@ -96,7 +99,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
           if (!offerValid(item, criteria)) continue;
           if (!item.destination || !Number.isFinite(item.destination.latitude) || !Number.isFinite(item.destination.longitude)) continue;
           const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: item.destination, mode: "driving" });
-          if (!routeResult || !Number.isFinite(routeResult.minutes) || !Number.isFinite(routeResult.distanceKm) || !text(routeResult.source, 120) || !text(routeResult.checkedAt, 80)) continue;
+          if (!validRouteResult(routeResult, criteria)) continue;
           const offer = {
             ...item, id: provider.id + ":" + item.id, providerOfferId: item.id, criteria, providerId: provider.id,
             driveMinutes: routeResult.minutes, distanceKm: routeResult.distanceKm,
@@ -129,7 +132,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     }
     const criteria = validateCriteria(offer.criteria);
     const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: offer.destination, mode: "driving" });
-    if (!routeResult || !Number.isFinite(routeResult.minutes) || routeResult.minutes > criteria.maxDriveMinutes) return { status: "outside_drive_limit", reason: "The latest route estimate exceeds the requested driving-time limit or could not be verified" };
+    if (!validRouteResult(routeResult, criteria)) return { status: "outside_drive_limit", reason: "The latest route estimate exceeds the requested driving-time limit or could not be verified" };
     const availability = await provider.checkAvailability({ offer, criteria });
     if (!availability || availability.available !== true) return { status: "unavailable", reason: "Availability could not be reconfirmed" };
     const quote = await provider.getQuote({ offer, criteria });
@@ -178,7 +181,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     const offer = await store.getOffer(preparation.offerId);
     if (!offer) return { status: "manual_handoff_required", listingUrl: preparation.listingUrl, reason: "The original offer snapshot is no longer available" };
     const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: offer.destination, mode: "driving" });
-    const availability = routeResult && Number.isFinite(routeResult.minutes) && routeResult.minutes <= criteria.maxDriveMinutes
+    const availability = validRouteResult(routeResult, criteria)
       ? await provider.checkAvailability({ offer, criteria }) : null;
     const quote = availability ? await provider.getQuote({ offer, criteria }) : null;
     const currentPrice = normalizePrice(quote && quote.totalPrice, criteria.currency);
