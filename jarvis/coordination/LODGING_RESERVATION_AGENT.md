@@ -20,7 +20,7 @@ Every provider must be individually reviewed and registered with:
 - Dated terms/policy review.
 - Exact allowlisted actions (availability search, quote verification, reservation creation).
 - Documented authentication method and rate limits.
-- Verified full-price semantics, cancellation policy, payment mode, idempotency, and reconciliation contract.
+- Verified full-price semantics, cancellation policy, payment mode, idempotency, and reconciliation contract. Automated reservation creation is limited to official/partner APIs with separately dated idempotency and reconciliation verification; browser automation alone is never sufficient to create a booking.
 
 Default is disabled. No scraping, login automation, anti-bot circumvention, CAPTCHA bypass, hidden endpoint use, or use of credentials outside the provider's approved integration method. If a site's terms prohibit automation or are unclear, use a user-directed manual handoff with a verified listing/booking URL.
 
@@ -29,7 +29,7 @@ Default is disabled. No scraping, login automation, anti-bot circumvention, CAPT
 1. Validate check-in/out, guest count, origin coordinates, maximum total price, currency, driving-time ceiling, and lodging types.
 2. Search only approved providers. Reject unavailable offers, incomplete totals, insecure URLs, missing cancellation terms, unverified payment modes, over-budget offers, and offers outside the drive-time limit.
 3. Sort by verified tax-and-fee-inclusive total price; retain provider, listing, availability timestamp, drive-time evidence, and terms review metadata.
-4. Recheck availability and obtain a fresh total quote before preparation.
+4. Measure the actual driving route through a separately approved routing adapter; recheck route, availability, and a fresh total quote before preparation and again before booking.
 5. Bind the exact offer, dates, guest count, total, payment mode, and cancellation terms into a SHA-256 approval digest.
 6. Require an Owner approval for that exact digest. Any changed quote or terms invalidates the approval.
 7. If online payment/card guarantee is needed, stop and hand off to the Owner.
@@ -49,19 +49,20 @@ Default is disabled. No scraping, login automation, anti-bot circumvention, CAPT
 
 Implemented:
 - Provider-policy allowlist and terms-review gate.
+- Dedicated routing-adapter policy gate and fresh measured route evidence.
 - Criteria validation for dates, guests, currency, budget, coordinates, drive-time limit, and lodging types.
 - Multi-provider availability search orchestration and lowest-total sorting.
 - Rejection of incomplete tax/fee totals and invalid listing URLs.
 - Fresh availability/quote verification and exact quote digest.
 - Per-booking Owner approval.
 - Pay-now/card-guarantee handoff without payment submission.
-- Pay-at-property/no-payment booking path guarded by provider policy, idempotency, and reconciliation.
+- Pay-at-property/no-payment booking path guarded by provider policy, dated idempotency/reconciliation evidence, and crash-safe `outcome_unknown` persistence before external request dispatch.
 - `outcome_unknown` handling without automatic retry.
 - Unit tests with fake providers and in-memory test storage.
 
 Not yet implemented / explicitly blocked:
 - No live Airbnb, Booking.com, Expedia, Agoda, Jalan, Rakuten Travel, or direct-property adapter is enabled.
-- No provider-specific legal/terms review or partner API credential setup has been performed.
+- No provider-specific legal/terms review, routing API approval, or partner API credential setup has been performed.
 - No production Postgres lodging offer/preparation store or migration has been added.
 - No server route, dashboard screen, LINE command, or production runtime feature flag is wired.
 - No real provider account login, live availability check, booking, or payment has been performed.
