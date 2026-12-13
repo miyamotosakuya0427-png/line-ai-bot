@@ -59,6 +59,14 @@ function validRouteResult(result, criteria) {
     Number.isFinite(result.distanceKm) && result.distanceKm >= 0 && text(result.source, 120) &&
     typeof result.checkedAt === "string" && Number.isFinite(Date.parse(result.checkedAt)));
 }
+function providerCanCreate(provider) {
+  const p = provider && provider.policy;
+  return policyAllows(provider, "create_reservation") && p &&
+    ["official_api", "partner_api"].includes(p.automationMode) &&
+    dateOnly(p.idempotencyVerifiedAt) && dateOnly(p.reconciliationVerifiedAt) &&
+    provider.supportsIdempotency === true && typeof provider.createReservation === "function" &&
+    typeof provider.getReservationByIdempotencyKey === "function";
+}
 function normalizePrice(value, currency) {
   if (!value || !Number.isFinite(value.amount) || value.amount < 0 || value.currency !== currency ||
       value.taxIncluded !== true || value.feesIncluded !== true) return null;
@@ -144,7 +152,8 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     const samePrice = price.amount === offer.totalPrice.amount && price.currency === offer.totalPrice.currency;
     const preparation = {
       id: crypto.randomUUID(), offerId, providerId: provider.id, state: samePrice ? "awaiting_owner_approval" : "reapproval_required",
-      criteria, quote: { totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy },
+      criteria, routeEvidence: { minutes: routeResult.minutes, distanceKm: routeResult.distanceKm, source: routeResult.source, checkedAt: routeResult.checkedAt },
+      quote: { totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy },
       quoteDigest: digest({ offerId, providerId: provider.id, criteria, totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy }),
       idempotencyKey: "jarvis-lodging-" + crypto.randomUUID(), createdAt: clock(),
       listingUrl: safeUrl(offer.listingUrl), paymentRequired: quote.paymentMode === "pay_now" || quote.paymentMode === "card_guarantee",
@@ -172,8 +181,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
       return { status: "human_payment_required", listingUrl: preparation.listingUrl, paymentRequired: true,
         message: "Online payment or card guarantee is required. Continue on the provider site; JARVIS will not enter card details or submit payment." };
     }
-    if (!policyAllows(provider, "create_reservation") || provider.supportsIdempotency !== true ||
-        typeof provider.createReservation !== "function" || typeof provider.getReservationByIdempotencyKey !== "function") {
+    if (!providerCanCreate(provider)) {
       return { status: "manual_handoff_required", listingUrl: preparation.listingUrl,
         message: "Provider booking automation is not approved or does not provide verified idempotency and reconciliation." };
     }
@@ -242,4 +250,4 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
   return { searchOffers, prepareReservation, commitReservation, reconcileReservation };
 }
 
-module.exports = { createLodgingReservationAgent, validateCriteria, policyAllows, digest, PAYMENT_MODES };
+module.exports = { createLodgingReservationAgent, validateCriteria, policyAllows, providerCanCreate, digest, PAYMENT_MODES };
