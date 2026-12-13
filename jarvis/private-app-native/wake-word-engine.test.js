@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const { createWakeWordEngine, DEFAULT_KEYWORD } = require("./wake-word-engine");
 const { summarizeWakeWordTrials } = require("./wake-word-benchmark");
 const manifest = { status:"verified", keyword:DEFAULT_KEYWORD,
-  modelPath:"models/jarvis-kws/model.onnx", sha256:"a".repeat(64), license:"Apache-2.0" };
+  modelPath:"models/jarvis-kws/model.onnx", sha256:"a".repeat(64),
+  modelLicense:"Apache-2.0", runtimeLicense:"Apache-2.0",
+  commercialUse:true, redistribution:true, licenseEvidence:"approved-evidence" };
 function nativeStub() {
   const events=[]; let starts=0, stops=0;
   return { events, get starts(){return starts;}, get stops(){return stops;},
