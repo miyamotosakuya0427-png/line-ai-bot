@@ -54,14 +54,16 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
       client.removeListener("end",onClientEnd);
     };
     let activeGeneration=0;
+    const terminalClientErrorGuard=()=>{};
     function releaseClient(client,error){
       if(!client||client.__oneJarvisReleased)return;
       client.__oneJarvisReleased=true;
-      // pg-pool may detach Client error listeners while processing release(error).
-      // Attach the terminal guard after release so a late socket-close error
-      // cannot become an uncaught EventEmitter "error" on a destroyed Client.
+      // Guard both the release call itself and any later socket error. Some
+      // pg-pool versions detach Client listeners while processing release(error),
+      // so install once before release and re-install after pool cleanup returns.
+      if(error)client.on("error",terminalClientErrorGuard);
       try{client.release(error||undefined);}catch{}
-      if(error)client.on("error",()=>{});
+      if(error)client.on("error",terminalClientErrorGuard);
     }
     function onNotification(message){
       if(closed||!activeClient||message.channel!=="jarvis_task_events")return;
