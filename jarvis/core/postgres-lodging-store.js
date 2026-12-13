@@ -80,6 +80,7 @@ function createPostgresLodgingStore({ pool, clock = () => new Date().toISOString
     return version;
   }
   async function audit(client, id, action, record, actor = "system") {
+    await lock(client, "lodging-audit:" + id);
     await append(client, TYPES.audit, id, "lodging_" + action, {
       resourceId: id, action, actor, state: record.state || "created",
       recordDigest: digest(record), at: clock()
