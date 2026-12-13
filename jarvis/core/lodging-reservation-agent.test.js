@@ -212,7 +212,7 @@ test("reservation creation is blocked unless idempotency and reconciliation cont
 });
 
 test("ambiguous booking outcome is quarantined and never retried automatically", async () => {
-  const f = fixture({ createError: Object.assign(new Error("timeout"), { requestStarted: true }) });
+  const f = fixture({ createError: new Error("timeout") });
   const found = await f.agent.searchOffers(criteria);
   const prep = await f.agent.prepareReservation({ offerId: found.offers[0].id });
   const result = await f.agent.commitReservation({
@@ -220,6 +220,11 @@ test("ambiguous booking outcome is quarantined and never retried automatically",
   });
   assert.equal(result.status, "outcome_unknown");
   assert.equal(f.creates, 1);
+  const retry = await f.agent.commitReservation({
+    preparationId: prep.preparation.id, approval: { operationHash: prep.preparation.quoteDigest }
+  });
+  assert.equal(retry.status, "outcome_unknown");
+  assert.equal(f.creates, 1, "uncertain reservations are not submitted twice");
   const reconciled = await f.agent.reconcileReservation({ preparationId: prep.preparation.id });
   assert.equal(reconciled.status, "confirmed");
   assert.equal(f.creates, 1);
