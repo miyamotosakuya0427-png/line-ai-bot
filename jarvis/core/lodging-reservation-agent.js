@@ -93,7 +93,7 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
         for (const item of raw) {
           if (!offerValid(item, criteria)) continue;
           const offer = {
-            ...item, providerId: provider.id, totalPrice: normalizePrice(item.totalPrice, criteria.currency),
+            ...item, id: provider.id + ":" + item.id, providerOfferId: item.id, criteria, providerId: provider.id, totalPrice: normalizePrice(item.totalPrice, criteria.currency),
             availabilityCheckedAt: clock(), criteriaDigest: digest(criteria),
             termsReviewedAt: provider.policy.termsReviewedAt,
             automationMode: provider.policy.automationMode
@@ -165,8 +165,10 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
         message: "Provider booking automation is not approved or does not provide verified idempotency and reconciliation." };
     }
     const criteria = preparation.criteria;
-    const availability = await provider.checkAvailability({ offerId: preparation.offerId, criteria });
-    const quote = await provider.getQuote({ offerId: preparation.offerId, criteria });
+    const offer = await store.getOffer(preparation.offerId);
+    if (!offer) return { status: "manual_handoff_required", listingUrl: preparation.listingUrl, reason: "The original offer snapshot is no longer available" };
+    const availability = await provider.checkAvailability({ offer, criteria });
+    const quote = await provider.getQuote({ offer, criteria });
     const currentPrice = normalizePrice(quote && quote.totalPrice, criteria.currency);
     const currentDigest = quote && currentPrice ? digest({
       offerId: preparation.offerId, providerId: provider.id, criteria,
@@ -185,7 +187,7 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
     await store.saveReservation(reservation);
     try {
       const result = await provider.createReservation({
-        offerId: preparation.offerId, criteria, quote: preparation.quote,
+        offer, criteria, quote: preparation.quote,
         idempotencyKey: preparation.idempotencyKey, approvalId: approved.approvalId
       });
       if (!result || result.confirmed !== true || !text(result.reservationId, 200)) {
