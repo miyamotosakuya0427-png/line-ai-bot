@@ -154,7 +154,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
       id: crypto.randomUUID(), offerId, providerId: provider.id, state: samePrice ? "awaiting_owner_approval" : "reapproval_required",
       criteria, routeEvidence: { minutes: routeResult.minutes, distanceKm: routeResult.distanceKm, source: routeResult.source, checkedAt: routeResult.checkedAt },
       quote: { totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy },
-      quoteDigest: digest({ offerId, providerId: provider.id, criteria, totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy }),
+      quoteDigest: digest({ offerId, providerId: provider.id, criteria, route: { minutes: routeResult.minutes, distanceKm: routeResult.distanceKm }, totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy }),
       idempotencyKey: "jarvis-lodging-" + crypto.randomUUID(), createdAt: clock(),
       listingUrl: safeUrl(offer.listingUrl), paymentRequired: quote.paymentMode === "pay_now" || quote.paymentMode === "card_guarantee",
       requiresHumanPayment: quote.paymentMode === "pay_now" || quote.paymentMode === "card_guarantee"
@@ -195,6 +195,7 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     const currentPrice = normalizePrice(quote && quote.totalPrice, criteria.currency);
     const currentDigest = quote && currentPrice ? digest({
       offerId: preparation.offerId, providerId: provider.id, criteria,
+      route: { minutes: routeResult.minutes, distanceKm: routeResult.distanceKm },
       totalPrice: currentPrice, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy
     }) : null;
     if (!availability || availability.available !== true || !currentDigest || currentDigest !== preparation.quoteDigest) {
