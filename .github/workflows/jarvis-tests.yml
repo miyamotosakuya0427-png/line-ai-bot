@@ -170,7 +170,7 @@ jobs:
           if test -x "$sdk_root/platform-tools/adb"; then "$sdk_root/platform-tools/adb" version; else echo "adb missing under $sdk_root"; fi
           if test -x "$sdk_root/emulator/emulator"; then "$sdk_root/emulator/emulator" -version; else echo "emulator missing under $sdk_root"; fi
           sdkmanager_path="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null)"
-          if test -n "$sdkmanager_path"; then "$sdkmanager_path" --list_installed | tail -n 40; else echo "sdkmanager missing under $sdk_root"; fi
+          if test -n "$sdkmanager_path"; then "$sdkmanager_path" --list_installed | tail -n 40 || true; else echo "sdkmanager missing under $sdk_root"; fi
 
       - name: Generate Android native project
         run: npx expo prebuild --platform android --no-install
