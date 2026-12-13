@@ -35,7 +35,7 @@ function fixture({ paymentMode = "pay_at_property", createError = null, idempote
   const provider = {
     id: "provider-a",
     policy: { status: "approved", automationMode: "official_api", termsReviewedAt: "2026-12-01",
-      allowedActions: policyActions },
+      allowedActions: policyActions, idempotencyVerifiedAt: "2026-12-01", reconciliationVerifiedAt: "2026-12-01" },
     supportsIdempotency: idempotency,
     async searchAvailability() {
       return [{
@@ -112,6 +112,7 @@ test("prepare rechecks availability and creates an exact quote requiring owner a
   assert.equal(result.status, "awaiting_owner_approval");
   assert.equal(result.preparation.paymentRequired, false);
   assert.equal(result.preparation.quote.totalPrice.amount, 42000);
+  assert.equal(result.preparation.routeEvidence.minutes, 28);
 });
 
 test("prepare fails closed when the latest driving route exceeds the requested limit", async () => {
@@ -179,6 +180,18 @@ test("provider without idempotency is never used for automated reservation creat
   const f = fixture({ idempotency: false });
   const found = await f.agent.searchOffers(criteria);
   const prep = await f.agent.prepareReservation({ offerId: found.offers[0].id });
+  const result = await f.agent.commitReservation({
+    preparationId: prep.preparation.id, approval: { operationHash: prep.preparation.quoteDigest }
+  });
+  assert.equal(result.status, "manual_handoff_required");
+  assert.equal(f.creates, 0);
+});
+
+test("reservation creation is blocked unless idempotency and reconciliation contracts were separately verified", async () => {
+  const f = fixture();
+  const found = await f.agent.searchOffers(criteria);
+  const prep = await f.agent.prepareReservation({ offerId: found.offers[0].id });
+  delete f.provider.policy.idempotencyVerifiedAt;
   const result = await f.agent.commitReservation({
     preparationId: prep.preparation.id, approval: { operationHash: prep.preparation.quoteDigest }
   });
