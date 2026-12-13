@@ -59,11 +59,12 @@ function normalizePrice(value, currency) {
       value.taxIncluded !== true || value.feesIncluded !== true) return null;
   return { amount: value.amount, currency: value.currency, taxIncluded: true, feesIncluded: true };
 }
-function createLodgingReservationAgent({ providers = {}, store, authorizeApproval, clock = () => new Date().toISOString() } = {}) {
+function createLodgingReservationAgent({ providers = {}, route, store, authorizeApproval, clock = () => new Date().toISOString() } = {}) {
   if (!store || !["saveOffer", "getOffer", "savePreparation", "getPreparation", "saveReservation", "getReservation", "updateReservation"].every(k => typeof store[k] === "function")) {
     throw new Error("A durable lodging store adapter is required");
   }
   if (typeof authorizeApproval !== "function") throw new Error("An owner approval verifier is required");
+  if (!route || typeof route.getDriveTime !== "function" || !policyAllows(route, "measure_drive_time")) throw new Error("An approved driving-time adapter is required");
 
   function providerFor(id) {
     const provider = providers[id];
@@ -75,6 +76,7 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
     return text(offer.id, 160) && text(offer.title, 300) && offer.available === true &&
       price && price.amount <= criteria.maxTotalPrice &&
       Number.isFinite(offer.driveMinutes) && offer.driveMinutes >= 0 && offer.driveMinutes <= criteria.maxDriveMinutes &&
+      Number.isFinite(offer.distanceKm) && offer.distanceKm >= 0 && text(offer.routeEvidence && offer.routeEvidence.source, 120) && text(offer.routeEvidence && offer.routeEvidence.checkedAt, 80) &&
       criteria.lodgingTypes.includes(offer.lodgingType) &&
       safeUrl(offer.listingUrl) && text(offer.cancellationPolicy, 2000) &&
       PAYMENT_MODES.has(offer.paymentMode);
@@ -92,8 +94,14 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
         const offers = [];
         for (const item of raw) {
           if (!offerValid(item, criteria)) continue;
+          if (!item.destination || !Number.isFinite(item.destination.latitude) || !Number.isFinite(item.destination.longitude)) continue;
+          const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: item.destination, mode: "driving" });
+          if (!routeResult || !Number.isFinite(routeResult.minutes) || !Number.isFinite(routeResult.distanceKm) || !text(routeResult.source, 120) || !text(routeResult.checkedAt, 80)) continue;
           const offer = {
-            ...item, id: provider.id + ":" + item.id, providerOfferId: item.id, criteria, providerId: provider.id, totalPrice: normalizePrice(item.totalPrice, criteria.currency),
+            ...item, id: provider.id + ":" + item.id, providerOfferId: item.id, criteria, providerId: provider.id,
+            driveMinutes: routeResult.minutes, distanceKm: routeResult.distanceKm,
+            routeEvidence: { source: routeResult.source, checkedAt: routeResult.checkedAt },
+            totalPrice: normalizePrice(item.totalPrice, criteria.currency),
             availabilityCheckedAt: clock(), criteriaDigest: digest(criteria),
             termsReviewedAt: provider.policy.termsReviewedAt,
             automationMode: provider.policy.automationMode
@@ -120,6 +128,8 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
       return { status: "manual_handoff_required", listingUrl: safeUrl(offer.listingUrl), reason: "Provider cannot be automatically re-verified under its approved policy" };
     }
     const criteria = validateCriteria(offer.criteria);
+    const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: offer.destination, mode: "driving" });
+    if (!routeResult || !Number.isFinite(routeResult.minutes) || routeResult.minutes > criteria.maxDriveMinutes) return { status: "outside_drive_limit", reason: "The latest route estimate exceeds the requested driving-time limit or could not be verified" };
     const availability = await provider.checkAvailability({ offer, criteria });
     if (!availability || availability.available !== true) return { status: "unavailable", reason: "Availability could not be reconfirmed" };
     const quote = await provider.getQuote({ offer, criteria });
@@ -167,8 +177,10 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
     const criteria = preparation.criteria;
     const offer = await store.getOffer(preparation.offerId);
     if (!offer) return { status: "manual_handoff_required", listingUrl: preparation.listingUrl, reason: "The original offer snapshot is no longer available" };
-    const availability = await provider.checkAvailability({ offer, criteria });
-    const quote = await provider.getQuote({ offer, criteria });
+    const routeResult = await route.getDriveTime({ origin: criteria.origin, destination: offer.destination, mode: "driving" });
+    const availability = routeResult && Number.isFinite(routeResult.minutes) && routeResult.minutes <= criteria.maxDriveMinutes
+      ? await provider.checkAvailability({ offer, criteria }) : null;
+    const quote = availability ? await provider.getQuote({ offer, criteria }) : null;
     const currentPrice = normalizePrice(quote && quote.totalPrice, criteria.currency);
     const currentDigest = quote && currentPrice ? digest({
       offerId: preparation.offerId, providerId: provider.id, criteria,
@@ -185,6 +197,8 @@ function createLodgingReservationAgent({ providers = {}, store, authorizeApprova
       approvedBy: approved.approverId, approvalId: approved.approvalId, createdAt: clock()
     };
     await store.saveReservation(reservation);
+    // Persist the uncertain state before dispatch so a process crash cannot leave a booking request looking safely retryable.
+    await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown", dispatchMayHaveStartedAt: clock() });
     try {
       const result = await provider.createReservation({
         offer, criteria, quote: preparation.quote,
