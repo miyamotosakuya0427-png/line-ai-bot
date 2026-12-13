@@ -202,13 +202,19 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
       await store.savePreparation({ ...preparation, state: "reapproval_required", updatedAt: clock() });
       return { status: "reapproval_required", reason: "Availability, total price, payment mode, or cancellation terms changed. Owner approval must be renewed." };
     }
+    const existingReservation = await store.getReservation(preparation.id);
+    if (existingReservation && existingReservation.state === "confirmed") return { status: "confirmed", reservation: existingReservation, duplicate: true };
+    if (existingReservation && existingReservation.state === "outcome_unknown") return { status: "outcome_unknown", message: "A previous booking request may have completed. Reconcile before any retry." };
+    if (existingReservation && existingReservation.state !== "approval_pending") return { status: "manual_handoff_required", listingUrl: preparation.listingUrl, reason: "Existing reservation state is not safe to retry" };
     const reservation = {
       id: preparation.id, providerId: provider.id, state: "approval_pending",
       quoteDigest: preparation.quoteDigest, idempotencyKey: preparation.idempotencyKey,
       paymentMode: preparation.quote.paymentMode, paymentRequired: false,
       approvedBy: approved.approverId, approvalId: approved.approvalId, createdAt: clock()
     };
-    await store.saveReservation(reservation);
+    const persistedReservation = await store.saveReservation(reservation);
+    if (persistedReservation && persistedReservation.state === "confirmed") return { status: "confirmed", reservation: persistedReservation, duplicate: true };
+    if (persistedReservation && persistedReservation.state === "outcome_unknown") return { status: "outcome_unknown", message: "A previous booking request may have completed. Reconcile before any retry." };
     // Persist the uncertain state before dispatch so a process crash cannot leave a booking request looking safely retryable.
     await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown", dispatchMayHaveStartedAt: clock() });
     let result;
