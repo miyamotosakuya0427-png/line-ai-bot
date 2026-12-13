@@ -19,7 +19,13 @@ function createWakeWordEngine({ nativeModule, modelManifest, cooldownMs = 1500 }
     const ready = Boolean(nativeModule && modelManifest &&
       modelManifest.status === "verified" &&
       modelManifest.keyword === DEFAULT_KEYWORD &&
-      modelManifest.sha256 && modelManifest.license);
+      modelManifest.modelPath &&
+      modelManifest.sha256 &&
+      modelManifest.modelLicense &&
+      modelManifest.runtimeLicense &&
+      modelManifest.commercialUse === true &&
+      modelManifest.redistribution === true &&
+      modelManifest.licenseEvidence);
     return Object.freeze({ state, ready, keyword: DEFAULT_KEYWORD,
       mode: "on-device",
       reason: ready ? null : "NATIVE_ENGINE_OR_VERIFIED_MODEL_UNAVAILABLE" });
