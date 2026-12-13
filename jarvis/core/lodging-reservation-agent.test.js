@@ -163,6 +163,18 @@ test("online payment and card-guarantee offers hand off to the owner without cre
   assert.equal(f.creates, 0);
 });
 
+test("changed driving route requires renewed owner approval", async () => {
+  const f = fixture();
+  const found = await f.agent.searchOffers(criteria);
+  const prep = await f.agent.prepareReservation({ offerId: found.offers[0].id });
+  f.route.getDriveTime = async () => ({ minutes: 34, distanceKm: 22, source: "fake-router", checkedAt: "2026-12-13T00:05:00.000Z" });
+  const result = await f.agent.commitReservation({
+    preparationId: prep.preparation.id, approval: { operationHash: prep.preparation.quoteDigest }
+  });
+  assert.equal(result.status, "reapproval_required");
+  assert.equal(f.creates, 0);
+});
+
 test("changed quote requires renewed owner approval and is not booked", async () => {
   let changed = false;
   const f = fixture({ quoteMutation: q => changed ? { ...q, totalPrice: { ...q.totalPrice, amount: 43000 } } : q });
