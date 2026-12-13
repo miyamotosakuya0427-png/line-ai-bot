@@ -218,11 +218,9 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
         idempotencyKey: preparation.idempotencyKey, approvalId: approved.approvalId
       });
     } catch {
-      await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
       return { status: "outcome_unknown", message: "The provider request may have been accepted. Do not retry; reconcile with the provider." };
     }
     if (!result || result.confirmed !== true || !text(result.reservationId, 200)) {
-      await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
       return { status: "outcome_unknown", message: "Provider did not return a definitive booking confirmation. Do not retry automatically." };
     }
     const confirmed = { ...reservation, state: "confirmed", reservationId: result.reservationId,
