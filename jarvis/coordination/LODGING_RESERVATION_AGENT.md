@@ -59,11 +59,13 @@ Implemented:
 - Pay-at-property/no-payment booking path guarded by provider policy, dated idempotency/reconciliation evidence, and crash-safe `outcome_unknown` persistence before external request dispatch.
 - `outcome_unknown` handling without automatic retry.
 - Unit tests with fake providers and in-memory test storage.
+- Append-only PostgreSQL lodging store adapter reusing the existing `jarvis.events` ledger and requiring already-installed migration 0006; no new migration or startup migration is introduced.
+- PostgreSQL 16 integration coverage for offer/preparation/reservation persistence, idempotent offer writes, state transitions, audit events, and append-only protection.
 
 Not yet implemented / explicitly blocked:
 - No live Airbnb, Booking.com, Expedia, Agoda, Jalan, Rakuten Travel, or direct-property adapter is enabled.
 - No provider-specific legal/terms review, routing API approval, or partner API credential setup has been performed.
-- No production Postgres lodging offer/preparation store or migration has been added.
+- The PostgreSQL lodging store adapter is not yet wired into the live runtime; no new migration has been added or applied.
 - No server route, dashboard screen, LINE command, or production runtime feature flag is wired.
 - No real provider account login, live availability check, booking, or payment has been performed.
 
@@ -87,4 +89,4 @@ Not yet implemented / explicitly blocked:
 - No card/payment submission can be invoked by this agent.
 - Providers without verified idempotency and outcome lookup cannot be booked automatically.
 - A timeout after request dispatch is quarantined as `outcome_unknown`; the agent does not retry.
-- All tests use fake providers and isolated test storage only.
+- All provider/routing tests use fakes; PostgreSQL persistence tests use the isolated CI PostgreSQL 16 test database only.
