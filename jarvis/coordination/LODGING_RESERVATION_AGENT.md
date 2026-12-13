@@ -30,8 +30,8 @@ Default is disabled. No scraping, login automation, anti-bot circumvention, CAPT
 2. Search only approved providers. Reject unavailable offers, incomplete totals, insecure URLs, missing cancellation terms, unverified payment modes, over-budget offers, and offers outside the drive-time limit.
 3. Sort by verified tax-and-fee-inclusive total price; retain provider, listing, availability timestamp, drive-time evidence, and terms review metadata.
 4. Measure the actual driving route through a separately approved routing adapter; recheck route, availability, and a fresh total quote before preparation and again before booking.
-5. Bind the exact offer, dates, guest count, total, payment mode, and cancellation terms into a SHA-256 approval digest.
-6. Require an Owner approval for that exact digest. Any changed quote or terms invalidates the approval.
+5. Bind the exact offer, dates, guest count, measured route, total, payment mode, and cancellation terms into a SHA-256 approval digest.
+6. Require an Owner approval for that exact digest. Any changed quote, route measurement, or terms invalidates the approval.
 7. If online payment/card guarantee is needed, stop and hand off to the Owner.
 8. If no online payment is required, call only an approved idempotent provider adapter. Reconcile uncertain outcomes; never blindly retry.
 9. Save provider confirmation and audit evidence. Payment, cancellation, amendment, and outbound communication remain separate actions requiring separate approvals.
