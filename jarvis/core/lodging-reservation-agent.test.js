@@ -28,6 +28,10 @@ function fixture({ paymentMode = "pay_at_property", createError = null, idempote
     paymentMode,
     cancellationPolicy: "無料キャンセル：宿泊日の3日前まで"
   });
+  const route = {
+    policy: { status: "approved", automationMode: "official_api", termsReviewedAt: "2026-12-01", allowedActions: ["measure_drive_time"] },
+    async getDriveTime() { return { minutes: 28, distanceKm: 19.4, source: "fake-router", checkedAt: "2026-12-13T00:00:00.000Z" }; }
+  };
   const provider = {
     id: "provider-a",
     policy: { status: "approved", automationMode: "official_api", termsReviewedAt: "2026-12-01",
@@ -37,7 +41,7 @@ function fixture({ paymentMode = "pay_at_property", createError = null, idempote
       return [{
         id: "listing-1", title: "一棟貸しテスト宿", available: true,
         totalPrice: { amount: 42000, currency: "JPY", taxIncluded: true, feesIncluded: true },
-        driveMinutes: 28, lodgingType: "entire_place", listingUrl: "https://example.test/listing/1",
+        destination: { latitude: 35.25, longitude: 135.02 }, lodgingType: "entire_place", listingUrl: "https://example.test/listing/1",
         cancellationPolicy: "無料キャンセル：宿泊日の3日前まで", paymentMode
       }];
     },
@@ -53,8 +57,8 @@ function fixture({ paymentMode = "pay_at_property", createError = null, idempote
   const authorizeApproval = async (approval, context) => approval?.operationHash === context.operationHash
     ? { approved: true, operationHash: context.operationHash, approvalId: "owner-approval-1", approverId: "owner-1" }
     : null;
-  const agent = createLodgingReservationAgent({ providers: { "provider-a": provider }, store, authorizeApproval });
-  return { agent, provider, store, offers, preparations, reservations, get creates() { return creates; } };
+  const agent = createLodgingReservationAgent({ providers: { "provider-a": provider }, route, store, authorizeApproval });
+  return { agent, provider, route, store, offers, preparations, reservations, get creates() { return creates; } };
 }
 
 test("criteria validation rejects malformed dates, budgets, coordinates and drive limits", () => {
@@ -108,6 +112,14 @@ test("prepare rechecks availability and creates an exact quote requiring owner a
   assert.equal(result.status, "awaiting_owner_approval");
   assert.equal(result.preparation.paymentRequired, false);
   assert.equal(result.preparation.quote.totalPrice.amount, 42000);
+});
+
+test("prepare fails closed when the latest driving route exceeds the requested limit", async () => {
+  const f = fixture();
+  const found = await f.agent.searchOffers(criteria);
+  f.route.getDriveTime = async () => ({ minutes: 55, distanceKm: 44, source: "fake-router", checkedAt: "2026-12-13T00:00:00.000Z" });
+  const result = await f.agent.prepareReservation({ offerId: found.offers[0].id });
+  assert.equal(result.status, "outside_drive_limit");
 });
 
 test("prepare fails closed when availability is no longer available", async () => {
@@ -194,6 +206,11 @@ test("provider failures are sanitized and do not expose error text", async () =>
   const result = await f.agent.searchOffers(criteria);
   assert.equal(result.providersSkipped.length, 1);
   assert.equal(JSON.stringify(result).includes("do-not-leak"), false);
+});
+
+test("missing approved route adapter is rejected", () => {
+  const f = fixture();
+  assert.throws(() => createLodgingReservationAgent({ providers: {}, store: f.store, authorizeApproval: async () => null }), /driving-time adapter/);
 });
 
 test("missing durable store or owner approval verifier is rejected", () => {
