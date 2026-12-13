@@ -21,6 +21,7 @@ on:
       - "jarvis/core/postgres-scheduling-store.integration.test.js"
       - "jarvis/core/lodging-reservation-agent.js"
       - "jarvis/core/lodging-reservation-agent.test.js"
+      - "jarvis/core/postgres-lodging-store.js"
       - "jarvis/coordination/LODGING_RESERVATION_AGENT.md"
       - ".github/workflows/jarvis-task-registry.yml"
   push:
