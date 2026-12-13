@@ -19,6 +19,9 @@ on:
       - "jarvis/migrations/0006_scheduling_reservation_store.sql"
       - "jarvis/core/postgres-scheduling-store.js"
       - "jarvis/core/postgres-scheduling-store.integration.test.js"
+      - "jarvis/core/lodging-reservation-agent.js"
+      - "jarvis/core/lodging-reservation-agent.test.js"
+      - "jarvis/coordination/LODGING_RESERVATION_AGENT.md"
       - ".github/workflows/jarvis-task-registry.yml"
   push:
     branches:
