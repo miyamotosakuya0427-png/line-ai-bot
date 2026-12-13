@@ -1,5 +1,5 @@
 const microphonePermission =
-  "ONE JARVISは、ユーザーが明示的に音声待機を開始した場合に限り、端末内で「ジャービス」の呼びかけを検出するためマイクを使用します。待機中は画面とOS通知に状態を表示し、いつでも停止できます。音声データは原則端末内のメモリで処理し、保存・送信しません。";
+  "ONE JARVISは、ユーザーが明示的に音声機能を開始した場合に限り、マイクを使用します。現在の試作版には「ジャービス」の検出モデルは搭載されていません。音声データは端末内で処理し、保存・送信しません。音声機能は画面からいつでも停止できます。";
 
 module.exports = ({ config = {} } = {}) => {
   // Resolve identifiers at config-evaluation time so CI and local build profiles
