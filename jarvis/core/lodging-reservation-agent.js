@@ -211,30 +211,38 @@ function createLodgingReservationAgent({ providers = {}, route, store, authorize
     await store.saveReservation(reservation);
     // Persist the uncertain state before dispatch so a process crash cannot leave a booking request looking safely retryable.
     await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown", dispatchMayHaveStartedAt: clock() });
+    let result;
     try {
-      const result = await provider.createReservation({
+      result = await provider.createReservation({
         offer, criteria, quote: preparation.quote,
         idempotencyKey: preparation.idempotencyKey, approvalId: approved.approvalId
       });
-      if (!result || result.confirmed !== true || !text(result.reservationId, 200)) {
-        await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
-        return { status: "outcome_unknown", message: "Provider did not return a definitive booking confirmation. Do not retry automatically." };
-      }
-      const confirmed = { ...reservation, state: "confirmed", reservationId: result.reservationId,
-        confirmationReference: text(result.confirmationReference, 200) ? result.confirmationReference : null, confirmedAt: clock() };
-      await store.updateReservation(preparation.id, confirmed);
-      await store.savePreparation({ ...preparation, state: "confirmed", updatedAt: clock() });
-      return { status: "confirmed", reservation: confirmed, paymentRequired: false };
-    } catch (error) {
-      const uncertain = error && (error.requestStarted === true || error.outcomeUnknown === true);
-      await store.updateReservation(preparation.id, { ...reservation, state: uncertain ? "outcome_unknown" : "failed" });
-      return { status: uncertain ? "outcome_unknown" : "failed",
-        message: uncertain ? "Booking outcome is uncertain. Do not retry; reconcile with the provider." : "Booking failed before confirmation." };
+    } catch {
+      await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
+      return { status: "outcome_unknown", message: "The provider request may have been accepted. Do not retry; reconcile with the provider." };
     }
+    if (!result || result.confirmed !== true || !text(result.reservationId, 200)) {
+      await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
+      return { status: "outcome_unknown", message: "Provider did not return a definitive booking confirmation. Do not retry automatically." };
+    }
+    const confirmed = { ...reservation, state: "confirmed", reservationId: result.reservationId,
+      confirmationReference: text(result.confirmationReference, 200) ? result.confirmationReference : null, confirmedAt: clock() };
+    try {
+      await store.updateReservation(preparation.id, confirmed);
+    } catch {
+      return { status: "outcome_unknown", message: "The provider confirmed the booking, but durable confirmation storage failed. Reconcile before any further action." };
+    }
+    try {
+      await store.savePreparation({ ...preparation, state: "confirmed", updatedAt: clock() });
+    } catch {
+      return { status: "confirmed", reservation: confirmed, preparationSyncPending: true, paymentRequired: false };
+    }
+    return { status: "confirmed", reservation: confirmed, paymentRequired: false };
   }
 
   async function reconcileReservation({ preparationId } = {}) {
     const reservation = await store.getReservation(preparationId);
+    if (reservation && reservation.state === "confirmed") return { status: "confirmed", reservation, alreadyReconciled: true };
     if (!reservation || reservation.state !== "outcome_unknown") throw new Error("No uncertain reservation exists");
     const provider = providerFor(reservation.providerId);
     const result = await provider.getReservationByIdempotencyKey(reservation.idempotencyKey);
