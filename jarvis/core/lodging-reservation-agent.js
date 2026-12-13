@@ -1,0 +1,226 @@
+"use strict";
+
+const crypto = require("node:crypto");
+
+const PAYMENT_MODES = new Set(["pay_now", "pay_at_property", "no_payment_required", "card_guarantee"]);
+const AUTOMATION_MODES = new Set(["official_api", "partner_api", "permitted_browser", "manual_only"]);
+
+function stable(value) {
+  if (Array.isArray(value)) return "[" + value.map(stable).join(",") + "]";
+  if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(k => JSON.stringify(k) + ":" + stable(value[k])).join(",") + "}";
+  return JSON.stringify(value);
+}
+function digest(value) {
+  return crypto.createHash("sha256").update(stable(value)).digest("hex");
+}
+function text(value, max = 500) {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= max;
+}
+function dateOnly(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00.000Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+function validateCriteria(criteria = {}) {
+  if (!dateOnly(criteria.checkIn) || !dateOnly(criteria.checkOut) || criteria.checkOut <= criteria.checkIn) {
+    throw new Error("Valid check-in and check-out dates are required");
+  }
+  if (!Number.isInteger(criteria.guests) || criteria.guests < 1 || criteria.guests > 20) throw new Error("Invalid guest count");
+  if (!Number.isFinite(criteria.maxTotalPrice) || criteria.maxTotalPrice <= 0) throw new Error("A positive maximum total price is required");
+  if (typeof criteria.currency !== "string" || !/^[A-Z]{3}$/.test(criteria.currency)) throw new Error("A three-letter currency is required");
+  if (!Number.isFinite(criteria.maxDriveMinutes) || criteria.maxDriveMinutes < 1 || criteria.maxDriveMinutes > 360) throw new Error("Invalid maximum driving time");
+  if (!criteria.origin || !Number.isFinite(criteria.origin.latitude) || Math.abs(criteria.origin.latitude) > 90 ||
+      !Number.isFinite(criteria.origin.longitude) || Math.abs(criteria.origin.longitude) > 180) throw new Error("A valid origin coordinate is required");
+  if (!Array.isArray(criteria.lodgingTypes) || criteria.lodgingTypes.length < 1 ||
+      !criteria.lodgingTypes.every(v => ["entire_place", "private_room", "guesthouse", "apartment", "house", "hotel", "other"].includes(v))) {
+    throw new Error("At least one valid lodging type is required");
+  }
+  return Object.freeze({
+    checkIn: criteria.checkIn, checkOut: criteria.checkOut, guests: criteria.guests,
+    maxTotalPrice: criteria.maxTotalPrice, currency: criteria.currency,
+    maxDriveMinutes: criteria.maxDriveMinutes,
+    origin: { latitude: criteria.origin.latitude, longitude: criteria.origin.longitude },
+    lodgingTypes: [...new Set(criteria.lodgingTypes)],
+    amenities: Array.isArray(criteria.amenities) ? criteria.amenities.filter(v => text(v, 80)).slice(0, 20) : []
+  });
+}
+function safeUrl(value) {
+  if (typeof value !== "string") return null;
+  try { const u = new URL(value); return u.protocol === "https:" ? u.toString() : null; } catch { return null; }
+}
+function policyAllows(provider, action) {
+  const p = provider && provider.policy;
+  return Boolean(p && p.status === "approved" && AUTOMATION_MODES.has(p.automationMode) &&
+    p.automationMode !== "manual_only" && dateOnly(p.termsReviewedAt) &&
+    Array.isArray(p.allowedActions) && p.allowedActions.includes(action));
+}
+function normalizePrice(value, currency) {
+  if (!value || !Number.isFinite(value.amount) || value.amount < 0 || value.currency !== currency ||
+      value.taxIncluded !== true || value.feesIncluded !== true) return null;
+  return { amount: value.amount, currency: value.currency, taxIncluded: true, feesIncluded: true };
+}
+function createLodgingReservationAgent({ providers = {}, store, authorizeApproval, clock = () => new Date().toISOString() } = {}) {
+  if (!store || !["saveOffer", "getOffer", "savePreparation", "getPreparation", "saveReservation", "getReservation", "updateReservation"].every(k => typeof store[k] === "function")) {
+    throw new Error("A durable lodging store adapter is required");
+  }
+  if (typeof authorizeApproval !== "function") throw new Error("An owner approval verifier is required");
+
+  function providerFor(id) {
+    const provider = providers[id];
+    if (!provider || provider.id !== id) throw new Error("Provider is not registered");
+    return provider;
+  }
+  function offerValid(offer, criteria) {
+    const price = normalizePrice(offer.totalPrice, criteria.currency);
+    return text(offer.id, 160) && text(offer.title, 300) && offer.available === true &&
+      price && price.amount <= criteria.maxTotalPrice &&
+      Number.isFinite(offer.driveMinutes) && offer.driveMinutes >= 0 && offer.driveMinutes <= criteria.maxDriveMinutes &&
+      criteria.lodgingTypes.includes(offer.lodgingType) &&
+      safeUrl(offer.listingUrl) && text(offer.cancellationPolicy, 2000) &&
+      PAYMENT_MODES.has(offer.paymentMode);
+  }
+  async function searchOffers(input) {
+    const criteria = validateCriteria(input);
+    const entries = Object.values(providers);
+    const results = await Promise.all(entries.map(async provider => {
+      if (!policyAllows(provider, "search_availability") || typeof provider.searchAvailability !== "function") {
+        return { providerId: provider.id, skipped: true, reason: "Provider is not approved for automated availability search" };
+      }
+      try {
+        const raw = await provider.searchAvailability(criteria);
+        if (!Array.isArray(raw)) return { providerId: provider.id, skipped: true, reason: "Provider returned an invalid result" };
+        const offers = [];
+        for (const item of raw) {
+          if (!offerValid(item, criteria)) continue;
+          const offer = {
+            ...item, providerId: provider.id, totalPrice: normalizePrice(item.totalPrice, criteria.currency),
+            availabilityCheckedAt: clock(), criteriaDigest: digest(criteria),
+            termsReviewedAt: provider.policy.termsReviewedAt,
+            automationMode: provider.policy.automationMode
+          };
+          await store.saveOffer(offer);
+          offers.push(offer);
+        }
+        return { providerId: provider.id, offers };
+      } catch {
+        return { providerId: provider.id, skipped: true, reason: "Provider search failed; details withheld" };
+      }
+    }));
+    const offers = results.flatMap(r => r.offers || []).sort((a, b) => a.totalPrice.amount - b.totalPrice.amount);
+    return { criteria, offers, providersChecked: results.length, providersSkipped: results.filter(r => r.skipped).map(r => r.providerId), checkedAt: clock() };
+  }
+
+  async function prepareReservation({ offerId } = {}) {
+    if (!text(offerId, 160)) throw new Error("Invalid offer identifier");
+    const offer = await store.getOffer(offerId);
+    if (!offer) throw new Error("Offer not found or expired");
+    const provider = providerFor(offer.providerId);
+    if (!policyAllows(provider, "verify_quote") || typeof provider.getQuote !== "function" ||
+        typeof provider.checkAvailability !== "function") {
+      return { status: "manual_handoff_required", listingUrl: safeUrl(offer.listingUrl), reason: "Provider cannot be automatically re-verified under its approved policy" };
+    }
+    const criteria = validateCriteria(offer.criteria);
+    const availability = await provider.checkAvailability({ offer, criteria });
+    if (!availability || availability.available !== true) return { status: "unavailable", reason: "Availability could not be reconfirmed" };
+    const quote = await provider.getQuote({ offer, criteria });
+    const price = normalizePrice(quote && quote.totalPrice, criteria.currency);
+    if (!quote || quote.available !== true || !price || price.amount > criteria.maxTotalPrice ||
+        !PAYMENT_MODES.has(quote.paymentMode) || !text(quote.cancellationPolicy, 2000)) {
+      return { status: "requote_or_manual_check_required", reason: "A complete, tax-and-fee-inclusive quote could not be verified" };
+    }
+    const samePrice = price.amount === offer.totalPrice.amount && price.currency === offer.totalPrice.currency;
+    const preparation = {
+      id: crypto.randomUUID(), offerId, providerId: provider.id, state: samePrice ? "awaiting_owner_approval" : "reapproval_required",
+      criteria, quote: { totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy },
+      quoteDigest: digest({ offerId, providerId: provider.id, criteria, totalPrice: price, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy }),
+      idempotencyKey: "jarvis-lodging-" + crypto.randomUUID(), createdAt: clock(),
+      listingUrl: safeUrl(offer.listingUrl), paymentRequired: quote.paymentMode === "pay_now" || quote.paymentMode === "card_guarantee",
+      requiresHumanPayment: quote.paymentMode === "pay_now" || quote.paymentMode === "card_guarantee"
+    };
+    await store.savePreparation(preparation);
+    return { status: preparation.state, preparation, priceChanged: !samePrice };
+  }
+
+  async function commitReservation({ preparationId, approval } = {}) {
+    if (!text(preparationId, 160)) throw new Error("Invalid preparation identifier");
+    const preparation = await store.getPreparation(preparationId);
+    if (!preparation) throw new Error("Prepared reservation not found");
+    if (preparation.state === "confirmed") return { status: "confirmed", reservation: await store.getReservation(preparationId), duplicate: true };
+    if (preparation.state !== "awaiting_owner_approval") throw new Error("Preparation is not eligible for booking");
+    const provider = providerFor(preparation.providerId);
+    const approved = await authorizeApproval(approval, {
+      action: "lodging.reservation.create", resourceId: preparation.id, operationHash: preparation.quoteDigest
+    });
+    if (!approved || approved.approved !== true || approved.operationHash !== preparation.quoteDigest ||
+        !text(approved.approvalId, 160) || !text(approved.approverId, 160)) {
+      throw new Error("Exact reservation approval from the owner is required");
+    }
+    if (preparation.requiresHumanPayment) {
+      return { status: "human_payment_required", listingUrl: preparation.listingUrl, paymentRequired: true,
+        message: "Online payment or card guarantee is required. Continue on the provider site; JARVIS will not enter card details or submit payment." };
+    }
+    if (!policyAllows(provider, "create_reservation") || provider.supportsIdempotency !== true ||
+        typeof provider.createReservation !== "function" || typeof provider.getReservationByIdempotencyKey !== "function") {
+      return { status: "manual_handoff_required", listingUrl: preparation.listingUrl,
+        message: "Provider booking automation is not approved or does not provide verified idempotency and reconciliation." };
+    }
+    const criteria = preparation.criteria;
+    const availability = await provider.checkAvailability({ offerId: preparation.offerId, criteria });
+    const quote = await provider.getQuote({ offerId: preparation.offerId, criteria });
+    const currentPrice = normalizePrice(quote && quote.totalPrice, criteria.currency);
+    const currentDigest = quote && currentPrice ? digest({
+      offerId: preparation.offerId, providerId: provider.id, criteria,
+      totalPrice: currentPrice, paymentMode: quote.paymentMode, cancellationPolicy: quote.cancellationPolicy
+    }) : null;
+    if (!availability || availability.available !== true || !currentDigest || currentDigest !== preparation.quoteDigest) {
+      await store.savePreparation({ ...preparation, state: "reapproval_required", updatedAt: clock() });
+      return { status: "reapproval_required", reason: "Availability, total price, payment mode, or cancellation terms changed. Owner approval must be renewed." };
+    }
+    const reservation = {
+      id: preparation.id, providerId: provider.id, state: "approval_pending",
+      quoteDigest: preparation.quoteDigest, idempotencyKey: preparation.idempotencyKey,
+      paymentMode: preparation.quote.paymentMode, paymentRequired: false,
+      approvedBy: approved.approverId, approvalId: approved.approvalId, createdAt: clock()
+    };
+    await store.saveReservation(reservation);
+    try {
+      const result = await provider.createReservation({
+        offerId: preparation.offerId, criteria, quote: preparation.quote,
+        idempotencyKey: preparation.idempotencyKey, approvalId: approved.approvalId
+      });
+      if (!result || result.confirmed !== true || !text(result.reservationId, 200)) {
+        await store.updateReservation(preparation.id, { ...reservation, state: "outcome_unknown" });
+        return { status: "outcome_unknown", message: "Provider did not return a definitive booking confirmation. Do not retry automatically." };
+      }
+      const confirmed = { ...reservation, state: "confirmed", reservationId: result.reservationId,
+        confirmationReference: text(result.confirmationReference, 200) ? result.confirmationReference : null, confirmedAt: clock() };
+      await store.updateReservation(preparation.id, confirmed);
+      await store.savePreparation({ ...preparation, state: "confirmed", updatedAt: clock() });
+      return { status: "confirmed", reservation: confirmed, paymentRequired: false };
+    } catch (error) {
+      const uncertain = error && (error.requestStarted === true || error.outcomeUnknown === true);
+      await store.updateReservation(preparation.id, { ...reservation, state: uncertain ? "outcome_unknown" : "failed" });
+      return { status: uncertain ? "outcome_unknown" : "failed",
+        message: uncertain ? "Booking outcome is uncertain. Do not retry; reconcile with the provider." : "Booking failed before confirmation." };
+    }
+  }
+
+  async function reconcileReservation({ preparationId } = {}) {
+    const reservation = await store.getReservation(preparationId);
+    if (!reservation || reservation.state !== "outcome_unknown") throw new Error("No uncertain reservation exists");
+    const provider = providerFor(reservation.providerId);
+    const result = await provider.getReservationByIdempotencyKey(reservation.idempotencyKey);
+    if (!result || result.status === "not_found") return { status: "manual_reconciliation_required", message: "Not found is not proof that a delayed booking cannot still complete." };
+    if (result.confirmed === true && text(result.reservationId, 200)) {
+      const confirmed = { ...reservation, state: "confirmed", reservationId: result.reservationId,
+        confirmationReference: text(result.confirmationReference, 200) ? result.confirmationReference : null, confirmedAt: clock() };
+      await store.updateReservation(preparationId, confirmed);
+      return { status: "confirmed", reservation: confirmed };
+    }
+    return { status: "manual_reconciliation_required", message: "Provider outcome remains ambiguous." };
+  }
+
+  return { searchOffers, prepareReservation, commitReservation, reconcileReservation };
+}
+
+module.exports = { createLodgingReservationAgent, validateCriteria, policyAllows, digest, PAYMENT_MODES };
