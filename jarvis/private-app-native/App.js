@@ -51,6 +51,10 @@ export default function App() {
   }, [stream]);
 
   const startListening = useCallback(async () => {
+    if (!consent) {
+      setStatus("同意が必要です");
+      return;
+    }
     if (busy || isStreaming) return;
     setBusy(true);
     try {
