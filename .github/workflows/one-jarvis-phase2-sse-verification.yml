@@ -1,0 +1,111 @@
+name: ONE JARVIS Phase 2 SSE Verification
+
+on:
+  push:
+    branches:
+      - dot/phase2-sse-recovery-20261214
+    paths:
+      - "jarvis/**"
+      - ".github/workflows/one-jarvis-phase2-sse-verification.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-jarvis-phase2-sse-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  postgres-integration:
+    name: PostgreSQL ${{ matrix.postgres }} Owner Audit and Migration Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jarvis_migration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d jarvis_migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: jarvis
+    env:
+      JARVIS_MIGRATION_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jarvis_migration_test
+      JARVIS_ALLOW_TEST_SCHEMA_RESET: "yes"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install isolated test dependencies
+        run: npm install --ignore-scripts
+      - name: Syntax-check migration and audit modules
+        run: |
+          node --check scripts/migrate-postgres.js
+          node --check core/owner-audit-store.js
+          node --check core/owner-oidc.js
+      - name: Run complete unit and PostgreSQL migration tests
+        run: npm test
+
+  sse-soak:
+    name: PostgreSQL 16 SSE 60 minute reconnect soak
+    needs: postgres-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jarvis_sse_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d jarvis_sse_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: jarvis
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jarvis_sse_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install isolated test dependencies
+        run: npm install --ignore-scripts
+      - name: Apply fixed migrations to isolated PostgreSQL 16
+        run: |
+          for migration in migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
+          done
+      - name: Run actual HTTP SSE 60 minute soak
+        run: node scripts/command-center-sse-soak.js
+      - name: Print final redacted metrics
+        if: always()
+        run: |
+          if test -f stage12-sse-metrics.json; then
+            cat stage12-sse-metrics.json
+          fi
