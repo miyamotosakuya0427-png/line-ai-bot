@@ -41,7 +41,7 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
   }
   async function listen(onWake) {
     if(typeof onWake!=="function")throw new Error("Notification callback is required");
-    let closed=false,activeClient=null,retryTimer=null,retryCount=0,reconnecting=false,initialResolve,initialReject;
+    let closed=false,activeClient=null,activeCheckout=null,retryTimer=null,retryCount=0,reconnecting=false,initialResolve,initialReject;
     let initialSettled=false,closePromise=null,disconnectedAt=null;
     const startedAt=Date.now();
     const initialReady=new Promise((resolve,reject)=>{initialResolve=resolve;initialReject=reject;});
@@ -54,14 +54,19 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
       client.removeListener("end",onClientEnd);
     };
     let activeGeneration=0;
-    function releaseClient(client,error){
-      if(!client||client.__oneJarvisReleased)return;
-      client.__oneJarvisReleased=true;
-      // pg-pool may detach Client error listeners while processing release(error).
-      // Attach the terminal guard after release so a late socket-close error
-      // cannot become an uncaught EventEmitter "error" on a destroyed Client.
-      try{client.release(error||undefined);}catch{}
-      if(error)client.on("error",()=>{});
+    const terminalClientErrorGuard=()=>{};
+    function releaseClient(checkout,error){
+      if(!checkout||checkout.released)return;
+      checkout.released=true;
+      const {client}=checkout;
+      // A pooled client can be reused. Release state belongs to this checkout,
+      // not to the pg Client object. Keep a guard through destructive cleanup.
+      if(error)client.on("error",terminalClientErrorGuard);
+      try{client.release(error||undefined);}finally{
+        if(error&&!client.listeners("error").includes(terminalClientErrorGuard)){
+          client.on("error",terminalClientErrorGuard);
+        }
+      }
     }
     function onNotification(message){
       if(closed||!activeClient||message.channel!=="jarvis_task_events")return;
@@ -70,13 +75,14 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
     }
     function failClient(client,error){
       if(closed||client!==activeClient)return;
-      activeClient=null;
+      const checkout=activeCheckout;
+      activeClient=null;activeCheckout=null;
       if(disconnectedAt===null)disconnectedAt=Date.now();
       metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
       // Install the terminal error listener before removing the lifecycle
       // listener: pg can emit a late socket error while release(error) is
       // destroying the client, including immediately after an "end" event.
-      releaseClient(client,error||new Error("PostgreSQL LISTEN connection ended"));
+      releaseClient(checkout,error||new Error("PostgreSQL LISTEN connection ended"));
       removeClient(client);
       wake(0);
       scheduleReconnect();
@@ -100,18 +106,19 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
       if(closed||reconnecting||activeClient)return;
       reconnecting=true;
       metrics.listenRegistrations++;
-      let client;
+      let client,checkout;
       try{
         client=await pool.connect();
-        if(closed){releaseClient(client);return;}
+        checkout={client,released:false};
+        if(closed){releaseClient(checkout);return;}
         const generation=++activeGeneration;
-        activeClient=client;
+        activeClient=client;activeCheckout=checkout;
         client.on("notification",onNotification);
         client.on("error",onClientError);
         client.on("end",onClientEnd);
         await client.query("LISTEN jarvis_task_events");
         if(closed||generation!==activeGeneration||activeClient!==client){
-          removeClient(client);releaseClient(client);return;
+          removeClient(client);releaseClient(checkout);return;
         }
         metrics.listenRegistrationSuccesses++;
         metrics.listenerCount++;
@@ -127,10 +134,10 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
       }catch(error){
         metrics.listenRegistrationFailures++;
         if(client){
-          if(activeClient===client)activeClient=null;
+          if(activeCheckout===checkout){activeClient=null;activeCheckout=null;}
           metrics.listenerCount=0;
           removeClient(client);
-          releaseClient(client,error);
+          releaseClient(checkout,error);
         }
         if(!initialSettled&&retryCount>=maxRetries){initialSettled=true;initialReject(new Error("PostgreSQL LISTEN registration failed"));}
       }finally{
@@ -160,12 +167,13 @@ function createTaskEventOutbox({pool,maxBatch=500,listenOptions={}}={}) {
         closed=true;
         if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}
         pool.removeListener?.("error",onPoolError);
-        const client=activeClient;activeClient=null;
+        const client=activeClient,checkout=activeCheckout;
+        activeClient=null;activeCheckout=null;
         if(client)metrics.listenerCount=Math.max(0,metrics.listenerCount-1);
         if(client){
-          removeClient(client);
-          try{await client.query("UNLISTEN jarvis_task_events");}catch{}
-          releaseClient(client);
+          let releaseError;
+          try{await client.query("UNLISTEN jarvis_task_events");}catch(error){releaseError=error;}
+          finally{releaseClient(checkout,releaseError);removeClient(client);}
         }
       })();
       return closePromise;

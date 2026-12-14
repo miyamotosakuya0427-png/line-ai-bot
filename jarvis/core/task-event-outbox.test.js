@@ -144,3 +144,32 @@ test("destroyed pg Client late socket error is consumed after the application ha
   assert.equal(close.getMetrics().listenerCount,0);
   await close();
 });
+
+test("a reused PostgreSQL Client is released and guarded for its second checkout",async()=>{
+  const f=fixture(),outbox=createTaskEventOutbox({pool:f.pool,listenOptions:{maxRetries:0}});
+  const firstClose=await outbox.listen(()=>{});
+  await firstClose();
+  assert.equal(f.releaseCalls,1);
+  const secondClose=await outbox.listen(()=>{});
+  const failure=new Error("backend terminated after reuse");
+  f.client.emit("error",failure);
+  assert.equal(f.releaseCalls,2,"the second lease must be destroyed");
+  assert.equal(f.releaseError,failure);
+  assert.doesNotThrow(()=>f.client.emit("error",new Error("socket closed")));
+  await secondClose();
+  assert.equal(f.releaseCalls,2,"cleanup must not double-release");
+});
+
+test("LISTEN startup failure has an error guard during and after destructive release",async()=>{
+  const f=fixture(),outbox=createTaskEventOutbox({pool:f.pool,listenOptions:{maxRetries:0}});
+  f.client.query=async()=>{throw new Error("LISTEN failed");};
+  let guardedDuringRelease=false;
+  f.client.release=error=>{
+    assert.ok(error);
+    guardedDuringRelease=f.client.emit("error",new Error("release-time socket error"));
+    f.client.removeAllListeners("error");
+  };
+  await assert.rejects(outbox.listen(()=>{}),/LISTEN/);
+  assert.equal(guardedDuringRelease,true);
+  assert.doesNotThrow(()=>f.client.emit("error",new Error("late socket error")));
+});
