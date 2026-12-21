@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dot/phase2-sse-recovery-20261214
+      - fix/phase2-sse-metrics-artifact-20261222
     paths:
       - "jarvis/**"
       - ".github/workflows/one-jarvis-phase2-sse-verification.yml"
@@ -109,3 +110,19 @@ jobs:
           if test -f stage12-sse-metrics.json; then
             cat stage12-sse-metrics.json
           fi
+      - name: Create metrics SHA-256 manifest
+        if: always()
+        run: |
+          if test -f stage12-sse-metrics.json; then
+            sha256sum stage12-sse-metrics.json > stage12-sse-metrics.sha256
+          fi
+      - name: Upload redacted SSE metrics and checksum
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: one-jarvis-sse-metrics-${{ github.run_id }}
+          path: |
+            jarvis/stage12-sse-metrics.json
+            jarvis/stage12-sse-metrics.sha256
+          if-no-files-found: warn
+          retention-days: 14
