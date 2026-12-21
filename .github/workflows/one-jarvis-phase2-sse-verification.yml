@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dot/phase2-sse-recovery-20261214
+      - fix/phase2-sse-metrics-artifact-20261222
     paths:
       - "jarvis/**"
       - ".github/workflows/one-jarvis-phase2-sse-verification.yml"
