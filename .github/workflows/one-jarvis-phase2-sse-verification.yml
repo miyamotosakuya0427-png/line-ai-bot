@@ -6,6 +6,7 @@ on:
       - dot/phase2-sse-recovery-20261214
       - fix/phase2-sse-metrics-artifact-20261222
       - fix/phase2-sse-pg16-pg18-soak-20261223
+      - fix/phase2-sse-soak-cleanup-barrier-20261225
     paths:
       - "jarvis/**"
       - ".github/workflows/one-jarvis-phase2-sse-verification.yml"
