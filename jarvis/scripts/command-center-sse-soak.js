@@ -223,9 +223,15 @@ async function main() {
   }
   finished = true;
   for (const controller of activeControllers) controller.abort();
-  const completedCursors = await Promise.all(consumers);
+  completedCursors = await Promise.all(consumers);
   for(let i=0;i<completedCursors.length;i++)lastEventIds[i]=completedCursors[i];
-  await delay(1000);
+  // Wait for every HTTP SSE handler's finally block (including UNLISTEN) before
+  // measuring pg_stat_activity; otherwise the acceptance query can race socket teardown.
+  await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error("SSE HTTP handlers did not drain before listener audit")),10000);
+    server.close(error=>{clearTimeout(timer);if(error)reject(error);else resolve();});
+  });
+  await delay(250);
   const counts = await pool.query(
     "SELECT project_id,conversation_id,count(*)::int AS outbox_rows,max(scope_cursor)::bigint AS max_cursor FROM jarvis.task_event_outbox WHERE project_id LIKE 'stage12-project-%' GROUP BY project_id,conversation_id ORDER BY project_id"
   );
@@ -256,7 +262,6 @@ async function main() {
   };
   fs.writeFileSync(path.join(__dirname, "..", "stage12-sse-metrics.json"), JSON.stringify(final, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(final));
-  await new Promise(resolve => server.close(resolve));
   await pool.end();
   if (final.elapsedSeconds < 3600 || final.eventsReceived.some((n,i)=>i===1 ? n<1 : n<versions[i]-5) ||
       final.duplicates.some(n=>n!==0) || final.cursorGaps.some(n=>n!==0) ||
