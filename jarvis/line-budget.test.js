@@ -94,3 +94,13 @@ test("an expense entered twice does not use up the budget, and is pointed out", 
   await app.set("予算 A邸 2万円");
   assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・A邸 ⚠予算超過\n[^・]*分かっている分だけで10,000円の超過\n ⚠ 保留の経費2件/);
 });
+
+test("a held refund leaves it open whether the budget is used up", async (t) => {
+  const refund = expense("2026-12-02", "A邸", -30000);
+  const app = await start(t, [expense("2026-12-01", "A邸", 90000), refund, [...refund]]);
+  await app.set("予算 A邸 10万円");
+  const { text } = await app.say(ADMIN, "予算一覧");
+  assert.match(text, /1件、算定保留1件\n[\s\S]*・A邸 ⚠算定保留\n[^・]*計算できません\n ⚠ 保留の経費2件 -60,000円/);
+  await app.set("予算 A邸 1万円");
+  assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・A邸 ⚠予算超過/, "over in any case");
+});

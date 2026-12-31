@@ -83,9 +83,10 @@ async function listBudgets(page, userId) {
     const left = site.budgetYen - site.usedYen;
     const held = site.heldExpense;
     if (site.ambiguous || held) {
+      const isOver = left - (held?.refundYen || 0) < 0;
       return [
-        `・${site.name}${left < 0 ? " ⚠予算超過" : " ⚠算定保留"}`, ` 予算${yen(site.budgetYen)}`, ` 分かっている分:経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`,
-        left < 0 ? ` 分かっている分だけで${yen(-left)}の超過` : " 残りと割合は計算できません",
+        `・${site.name}${isOver ? " ⚠予算超過" : " ⚠算定保留"}`, ` 予算${yen(site.budgetYen)}`, ` 分かっている分:経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`,
+        isOver ? ` 分かっている分だけで${yen(-left)}の超過` : " 残りと割合は計算できません",
         ...(site.ambiguous ? [" ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"] : []),
         ...(held ? [` ⚠ 保留の経費${held.count}件 ${yen(held.yen)}が入っていません(IDの重複か金額の不一致)`] : [])
       ].join("\n");

@@ -182,3 +182,26 @@ test("sales are totalled even when the Apps Script cannot read their sheet", asy
   const result = await summarizeMonth({ input: { month: "2026-12", lineUserId: ADMIN }, callSheets });
   assert.deepEqual([result.sales.net, result.sales.gross, result.siteCount], [1000, 1100, 1]);
 });
+
+test("totals that may include held entries are never shown as settled", async (t) => {
+  const twice = sale("2026-12-01", "A邸", 5000);
+  // A date that only the Apps Script can read.
+  const { ask } = await start(t, { sales: [twice, [...twice]], expenses: [expense(new Date("2026-12-02T00:00:00Z"), "A邸", 100)] });
+  const { text, choices } = await ask(ADMIN);
+  assert.match(text, /^2026年12月の集計\n\n⚠ 売上・経費・差額は暫定です。[^\n]*IDの重複[^\n]*\n\n売上:10,000円/);
+  assert.ok(choices.includes("接続確認"));
+  assert.doesNotMatch((await ask(STAFF)).text, /暫定/);
+});
+
+test("a sheet that cannot be read a second time leaves the totals provisional", async () => {
+  const { summarizeMonth } = require("./core/line-finance-entry");
+  const rows = { "13 LINE連携": [["", "LINEユーザーID", "", "", "", "", "権限", "状態"], ["L1", ADMIN, "", "E1", "A", "", "管理者", "有効"]], "04 売上": [SALES_HEADERS] };
+  const total = { count: 2, net: 10, gross: 11, skipped: 0 };
+  const callSheets = async (action, { sheetName }) => {
+    if (action !== "readRows") return { ok: true, sales: total, expenses: total, sites: [], siteCount: 0 };
+    if (!rows[sheetName]) throw new Error("Google Sheets request failed");
+    return { rows: rows[sheetName], total: rows[sheetName].length };
+  };
+  const result = await summarizeMonth({ input: { month: "2026-12", lineUserId: ADMIN }, callSheets });
+  assert.deepEqual([result.unchecked, result.expenses], [true, total]);
+});

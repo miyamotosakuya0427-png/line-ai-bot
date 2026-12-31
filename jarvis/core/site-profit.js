@@ -72,7 +72,8 @@ function calculateSiteProfit({ month, to = month, salesRows, expenseRows, report
   for (const item of held.filter((record) => record.kind === "expense" && inPeriod(record.date, month, to))) {
     if (!sites.has(item.project)) continue;
     const entry = site(item.project);
-    entry.heldExpense = { count: (entry.heldExpense?.count || 0) + 1, yen: (entry.heldExpense?.yen || 0) + item.amountYen };
+    entry.heldExpense = { count: (entry.heldExpense?.count || 0) + 1, yen: (entry.heldExpense?.yen || 0) + item.amountYen,
+      refundYen: (entry.heldExpense?.refundYen || 0) + Math.min(0, item.amountYen) };
   }
 
   const list = [...sites.values()].map((item) => ({ ...item, profitYen: item.salesYen - item.expenseYen - item.laborYen }))
