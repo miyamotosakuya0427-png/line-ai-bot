@@ -19,11 +19,11 @@ function fixture({jobStore=null,approvalStore=null}={}) {
       const body=JSON.parse(options.body);calls.push(body);
       if(body.action==="listSheets") return {ok:true,json:async()=>({ok:true,sheets:["01 従業員","03 日報","13 LINE連携","15 設定"]})};
       if(body.action==="readRows"&&body.sheetName==="01 従業員") return {ok:true,json:async()=>({ok:true,rows:[
-        employeeHeaders,["EMP003","宮本朔也","LINE表示名","土木","代表","99999","090-0000-0000","","","有効","非公開メモ"]
+        employeeHeaders,["EMP003","山田太郎","LINE表示名","土木","代表","99999","090-0000-0000","","","有効","非公開メモ"]
       ]})};
       if(body.action==="readRows"&&body.sheetName==="03 日報") return {ok:true,json:async()=>({ok:true,rows:[
         dailyHeaders,
-        ["DR-1","2026-11-15T09:00:00.000Z","2026-11-15","EMP003","宮本朔也","岡山現場","掘削作業","08:00","17:00",60,3,"バックホウ","RC30",""]
+        ["DR-1","2026-11-15T09:00:00.000Z","2026-11-15","EMP003","山田太郎","岡山現場","掘削作業","08:00","17:00",60,3,"バックホウ","RC30",""]
       ]})};
       throw new Error("Unexpected Sheets action");
     }
@@ -57,7 +57,7 @@ test("company employee API excludes personal phone, pay, and notes",async()=>{
     const response=await fetch(`http://127.0.0.1:${app.address().port}/v1/company/employees`,{headers:{Authorization:`Bearer ${token}`}});
     const result=await response.json();
     assert.equal(response.status,200);
-    assert.deepEqual(result.employees,[{employeeId:"EMP003",name:"宮本朔也",job:"土木",title:"代表",status:"有効"}]);
+    assert.deepEqual(result.employees,[{employeeId:"EMP003",name:"山田太郎",job:"土木",title:"代表",status:"有効"}]);
     assert.equal(JSON.stringify(result).includes("99999"),false);
     assert.equal(JSON.stringify(result).includes("090-0000"),false);
   } finally { await new Promise(resolve=>app.close(resolve)); }
@@ -89,7 +89,7 @@ test("company analytics API returns bounded aggregate data only",async()=>{
     assert.equal(result.analytics.workerDays,3);
     assert.equal(result.analytics.estimatedPersonHours,24);
     assert.equal(result.analytics.topSites[0].name,"岡山現場");
-    assert.equal(JSON.stringify(result).includes("宮本朔也"),false);
+    assert.equal(JSON.stringify(result).includes("山田太郎"),false);
     assert.deepEqual(calls.map(call=>call.action),["listSheets","readRows"]);
   } finally { await new Promise(resolve=>app.close(resolve)); }
 });
@@ -101,7 +101,7 @@ test("company ask queues an AI question with aggregate context and no personal d
   const app=createServer({token,sheetsUrl:"https://script.google.com/macros/s/test-id/exec",sheetsToken:"s".repeat(128),fetchImpl:async(url,options)=>{
     const body=JSON.parse(options.body);calls.push(body);
     if(body.action==="listSheets") return {ok:true,json:async()=>({ok:true,sheets:["03 日報"]})};
-    return {ok:true,json:async()=>({ok:true,rows:[dailyHeaders,["DR-1","2026-11-15T09:00:00.000Z","2026-11-15","EMP003","宮本朔也","岡山現場","掘削作業","08:00","17:00",60,3,"バックホウ","RC30",""]]})};
+    return {ok:true,json:async()=>({ok:true,rows:[dailyHeaders,["DR-1","2026-11-15T09:00:00.000Z","2026-11-15","EMP003","山田太郎","岡山現場","掘削作業","08:00","17:00",60,3,"バックホウ","RC30",""]]})};
   },jobStore});
   await new Promise(resolve=>app.listen(0,"127.0.0.1",resolve));
   try {
@@ -111,7 +111,7 @@ test("company ask queues an AI question with aggregate context and no personal d
     assert.equal(result.job.status,"queued");
     assert.equal(created.type,"assistant.company_question");
     assert.equal(created.payload.companyContext.dailyReportAnalytics.reportCount,1);
-    assert.equal(JSON.stringify(created.payload.companyContext).includes("宮本朔也"),false);
+    assert.equal(JSON.stringify(created.payload.companyContext).includes("山田太郎"),false);
     assert.deepEqual(calls.map(call=>call.action),["listSheets","readRows"]);
   } finally { await new Promise(resolve=>app.close(resolve)); }
 });
@@ -260,7 +260,7 @@ test("construction agent receives aggregate daily-report analytics without emplo
  const {app}=fixture({jobStore});await new Promise(resolve=>app.listen(0,"127.0.0.1",resolve));
  try{
   const response=await fetch(`http://127.0.0.1:${app.address().port}/v1/departments/construction/tasks`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({request:"日報から現場別稼働と重機を分析して"})});
-  assert.equal(response.status,201);assert.equal(queued.type,"department.construction");assert.equal(queued.payload.companyContext.dailyReportAnalytics.reportCount,1);assert.equal(queued.payload.companyContext.dailyReportAnalytics.siteCount,1);assert.equal(JSON.stringify(queued.payload.companyContext).includes("宮本朔也"),false);assert.equal(JSON.stringify(queued.payload.companyContext).includes("非公開メモ"),false);
+  assert.equal(response.status,201);assert.equal(queued.type,"department.construction");assert.equal(queued.payload.companyContext.dailyReportAnalytics.reportCount,1);assert.equal(queued.payload.companyContext.dailyReportAnalytics.siteCount,1);assert.equal(JSON.stringify(queued.payload.companyContext).includes("山田太郎"),false);assert.equal(JSON.stringify(queued.payload.companyContext).includes("非公開メモ"),false);
  }finally{await new Promise(resolve=>app.close(resolve));}
 });
 

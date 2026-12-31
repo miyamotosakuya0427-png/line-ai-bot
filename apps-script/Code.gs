@@ -297,14 +297,14 @@ function registerOneEmployees() {
   if (JSON.stringify(headers) !== JSON.stringify(expectedHeaders)) {
     throw new Error("列見出しが想定と異なるため登録を中止しました");
   }
-  const people = [
-    ["EMP001", "信原 晴", "社員"], ["EMP002", "宮本 輝成", "社員"],
-    ["EMP003", "宮本朔也", "社員"], ["EMP004", "岡本 陽輝", "社員"],
-    ["EMP005", "片山 良介", "社員"], ["EXT001", "立神隼人", "外注"],
-    ["EXT002", "立神りょうじ", "外注"], ["EXT003", "石原夏輝", "外注"],
-    ["EXT004", "花田宏平", "外注"], ["EXT005", "花田1（こ）", "外注"],
-    ["EXT006", "花田2（るいと）", "外注"]
-  ];
+  // 氏名は公開リポジトリに置かず、Script Properties の ONE_EMPLOYEES_JSON から読む。
+  // 形式: [["EMP001","氏名","社員"],["EXT001","氏名","外注"]]
+  const people = JSON.parse(
+    PropertiesService.getScriptProperties().getProperty("ONE_EMPLOYEES_JSON") || "[]"
+  );
+  if (!Array.isArray(people) || !people.length || !people.every(p =>
+    Array.isArray(p) && p.length === 3 && p.every(v => typeof v === "string" && v.trim())
+  )) throw new Error("ONE_EMPLOYEES_JSON を設定してください");
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {

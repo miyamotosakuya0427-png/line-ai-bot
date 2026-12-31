@@ -124,7 +124,7 @@ test("initial admin bootstrap is denied when the trusted allowlist property is m
   const app = loadAppsScript();
   const ss = makeSpreadsheet([
     headers,
-    ["PENDING-ADMIN", adminId, "管理者候補", "EMP003", "宮本朔也", "", "一般", "確認待ち"]
+    ["PENDING-ADMIN", adminId, "管理者候補", "EMP003", "山田太郎", "", "一般", "確認待ち"]
   ]);
   const props = { getProperty: () => null };
 
@@ -143,7 +143,7 @@ test("initial admin bootstrap accepts only the manually allowlisted LINE identit
   const app = loadAppsScript();
   const ss = makeSpreadsheet([
     headers,
-    ["PENDING-ADMIN", adminId, "管理者候補", "EMP003", "宮本朔也", "", "一般", "確認待ち"]
+    ["PENDING-ADMIN", adminId, "管理者候補", "EMP003", "山田太郎", "", "一般", "確認待ち"]
   ]);
   const props = { getProperty: key => key === "JARVIS_INITIAL_ADMIN_LINE_USER_ID" ? adminId : null };
 
@@ -165,7 +165,7 @@ test("initial admin bootstrap rejects a LINE identity that differs from the allo
   const app = loadAppsScript();
   const ss = makeSpreadsheet([
     headers,
-    ["PENDING-ADMIN", applicantId, "申請者", "EMP003", "宮本朔也", "", "一般", "確認待ち"]
+    ["PENDING-ADMIN", applicantId, "申請者", "EMP003", "山田太郎", "", "一般", "確認待ち"]
   ]);
   const props = { getProperty: () => adminId };
 

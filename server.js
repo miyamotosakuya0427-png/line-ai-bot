@@ -2,6 +2,7 @@
 
 const http = require("node:http");
 const crypto = require("node:crypto");
+const dailyReport = require("./line-daily-report");
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -59,7 +60,7 @@ function extractOutputText(data) {
   return "";
 }
 
-async function getAIReply(message) {
+async function requestOpenAI(body) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("OpenAI is not configured");
 
@@ -69,13 +70,7 @@ async function getAIReply(message) {
       "Content-Type": "application/json",
       "Authorization": "Bearer " + apiKey
     },
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || "gpt-5.6-luna",
-      input: [{
-        role: "user",
-        content: [{ type: "input_text", text: message }]
-      }]
-    }),
+    body: JSON.stringify({ model: process.env.OPENAI_MODEL || "gpt-5.6-luna", ...body }),
     signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS)
   });
 
@@ -90,7 +85,13 @@ async function getAIReply(message) {
   return answer;
 }
 
-async function replyToLINE(replyToken, text) {
+function getAIReply(message) {
+  return requestOpenAI({
+    input: [{ role: "user", content: [{ type: "input_text", text: message }] }]
+  });
+}
+
+async function replyToLINE(replyToken, text, choices = []) {
   const accessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   if (!accessToken) throw new Error("LINE is not configured");
 
@@ -105,7 +106,18 @@ async function replyToLINE(replyToken, text) {
     },
     body: JSON.stringify({
       replyToken,
-      messages: [{ type: "text", text: replyText }]
+      messages: [{
+        type: "text",
+        text: replyText,
+        ...(choices.length && {
+          quickReply: {
+            items: choices.map((label) => ({
+              type: "action",
+              action: { type: "message", label, text: label }
+            }))
+          }
+        })
+      }]
     }),
     signal: AbortSignal.timeout(LINE_TIMEOUT_MS)
   });
@@ -192,9 +204,23 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, unregisteredMessage(event.source));
       return;
     }
+    // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
+    const isReport = dailyReport.handles(message, event.source);
+    if (isReport) {
+      const result = await dailyReport.handleCommand(message, event.source.userId);
+      if (result) {
+        await replyToLINE(event.replyToken, result.text, result.choices);
+        return;
+      }
+    }
     if (!consumeDailyQuota(event.source)) {
       console.warn("Daily LINE AI limit reached");
       await replyToLINE(event.replyToken, "本日の利用上限に達しました。明日またお試しください。");
+      return;
+    }
+    if (isReport) {
+      const result = await dailyReport.createDraft(message, event.source.userId, requestOpenAI);
+      await replyToLINE(event.replyToken, result.text, result.choices);
       return;
     }
     const answer = await getAIReply(message);

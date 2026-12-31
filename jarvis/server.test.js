@@ -153,7 +153,7 @@ test("LINE linking verifies ID token and stores only a pending approval", async 
       }
       const body=JSON.parse(options.body); sent.push(body);
       if(body.action==="listSheets") return {ok:true,json:async()=>({ok:true,sheets:["01 従業員","13 LINE連携"]})};
-      if(body.action==="readRows"&&body.sheetName==="01 従業員") return {ok:true,json:async()=>({ok:true,rows:[["従業員ID","氏名"],["EMP001","信原 晴"]]})};
+      if(body.action==="readRows"&&body.sheetName==="01 従業員") return {ok:true,json:async()=>({ok:true,rows:[["従業員ID","氏名"],["EMP001","佐藤 花子"]]})};
       if(body.action==="readRows"&&body.sheetName==="13 LINE連携") return {ok:true,json:async()=>({ok:true,rows:[["連携ID","LINEユーザーID","LINE表示名","従業員ID"]]})};
       return {ok:true,json:async()=>({ok:true,appended:1})};
     }
@@ -184,7 +184,7 @@ test("daily report requires an active LINE link and appends a validated report",
       const body=JSON.parse(options.body);sent.push(body);
       if(body.action==="readRows") return {ok:true,json:async()=>({ok:true,rows:[
         ["連携ID","LINEユーザーID","LINE表示名","従業員ID","氏名","","権限","状態"],
-        ["LINK-1","U"+"a".repeat(32),"テスト","EMP003","宮本朔也","","管理者","有効"]
+        ["LINK-1","U"+"a".repeat(32),"テスト","EMP003","山田太郎","","管理者","有効"]
       ]})};
       if(body.action==="appendDailyReport") return {ok:true,json:async()=>({ok:true,saved:true})};
       throw new Error("unexpected action");
@@ -198,7 +198,7 @@ test("daily report requires an active LINE link and appends a validated report",
     });
     const result=await response.json();
     assert.equal(response.status,201);
-    assert.equal(result.employeeName,"宮本朔也");
+    assert.equal(result.employeeName,"山田太郎");
     const write=sent.find(x=>x.action==="appendDailyReport");
     assert.equal(write.report.employeeId,"EMP003");
     assert.equal(write.report.workDetails,"掘削作業");
@@ -532,7 +532,7 @@ test("LINE admin pending endpoint only exposes pending requests to an active ver
       if(body.action==="listSheets") return {ok:true,json:async()=>({ok:true,sheets:["13 LINE連携"]})};
       return {ok:true,json:async()=>({ok:true,rows:[
         ["連携ID","LINEユーザーID","LINE表示名","従業員ID","氏名","","権限","状態","申請日時"],
-        ["ADMIN-1",adminId,"管理者LINE","EMP003","宮本朔也","","管理者","有効",""],
+        ["ADMIN-1",adminId,"管理者LINE","EMP003","山田太郎","","管理者","有効",""],
         ["PENDING-1",pendingId,"申請者LINE","EMP004","従業員A","","一般","確認待ち","2026-11-15"]
       ]})};
     }
