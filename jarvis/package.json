@@ -1,0 +1,21 @@
+{
+  "name": "one-jarvis",
+  "version": "1.3.0",
+  "private": true,
+  "description": "ONE JARVIS authenticated job queue, assistant API, and dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "migration:dry-run": "node scripts/jsonl-migration-dry-run.js",
+    "migration:rehearsal:test": "node --test scripts/postgres-migration-rehearsal.test.js",
+    "db:migrate:local": "node scripts/migrate-postgres.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@sentry/node": "^10.0.0",
+    "pg": "^8.16.3"
+  }
+}
