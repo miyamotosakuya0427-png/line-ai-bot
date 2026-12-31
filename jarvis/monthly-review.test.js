@@ -22,17 +22,19 @@ async function start(t, { ownerToken = OWNER, change = () => {} } = {}) {
     fetchImpl: async (url, options) => {
       const body = JSON.parse(options.body);
       calls.push(body);
+      if (body.action === "listSheets") return Response.json({ ok: true, sheets: Object.keys(sheets) });
       const rows = sheets[body.sheetName];
       return Response.json(rows ? { ok: true, rows: rows.slice(body.startRow - 1), total: rows.length } : { ok: false, error: "Sheet not found" });
     }
   });
   await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => app.close(resolve)));
+  const file = (type, month, token = OWNER) => fetch(`http://127.0.0.1:${app.address().port}/v1/company/monthly/file?type=${type}&month=${month}`, { headers: { Authorization: `Bearer ${token}` } });
   const get = async (month, token = OWNER, method = "GET") => {
     const response = await fetch(`http://127.0.0.1:${app.address().port}/v1/company/monthly?month=${month}`, { method, headers: { Authorization: `Bearer ${token}` } });
     return { status: response.status, body: await response.json() };
   };
-  return { get, calls };
+  return { get, file, calls };
 }
 
 test("the owner sees one month's profit and attendance together", async (t) => {
@@ -42,7 +44,7 @@ test("the owner sees one month's profit and attendance together", async (t) => {
   assert.deepEqual(body.profit.total, { salesYen: 100000, expenseYen: 10000, laborYen: 21234, profitYen: 68766 });
   assert.deepEqual(body.attendance.people, [{ name: "社員B", minutes: 480, dayCount: 1, overlappingDays: 0 }]);
   assert.equal(calls.filter((call) => call.sheetName === "03 日報").length, 1, "the reports are read once");
-  assert.ok(calls.every((call) => call.action === "readRows"), "nothing is written");
+  assert.ok(calls.every((call) => ["readRows", "listSheets"].includes(call.action)), "nothing is written");
 });
 
 test("the general API token cannot see labour cost, and the month is checked", async (t) => {
@@ -60,6 +62,26 @@ test("a broken sheet empties only the part that needs it", async (t) => {
   assert.equal(status, 200);
   assert.equal(body.profit, null);
   assert.equal(body.attendance.people.length, 1);
-  const none = await start(t, { change: (sheets) => { delete sheets["03 日報"]; } });
+  assert.equal(body.accounting, null);
+  const noReports = await start(t, { change: (sheets) => { delete sheets["03 日報"]; } });
+  const partial = (await noReports.get("2026-12")).body;
+  assert.deepEqual([partial.profit, partial.attendance], [null, null]);
+  assert.equal(partial.accounting.salesTax[0].netYen, 100000);
+  const none = await start(t, { change: (sheets) => { delete sheets["03 日報"]; delete sheets["04 売上"]; } });
   assert.equal((await none.get("2026-12")).status, 503);
+});
+
+test("the report and journal files are for the owner and never contain pay per day", async (t) => {
+  const { file, calls } = await start(t, { change: (sheets) => { sheets["01 従業員"].push(["E2", "未出勤C", "", "", "", "33333", "", "", "", "有効", ""]); } });
+  for (const type of ["report", "journal"]) assert.equal((await file(type, "2026-12", TOKEN)).status, 401);
+  assert.equal(calls.length, 0);
+  assert.equal((await file("other", "2026-12")).status, 400);
+  const report = await file("report", "2026-12");
+  assert.match(report.headers.get("content-disposition"), /one-report-2026-12\.csv/);
+  const text = await report.text();
+  assert.match(text, /"合計",100000,10000,21234,68766/);
+  assert.match(text, /"社員B",1,480,0/);
+  assert.match(text, /税理士の確認が必要/);
+  assert.doesNotMatch(text, /33333|未出勤C/);
+  assert.match(await (await file("journal", "2026-12")).text(), /"2026-12-01","売掛金","売上高",100000/);
 });
