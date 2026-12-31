@@ -394,6 +394,7 @@ test("the guide lists only commands that work without the AI, and needs JARVIS",
   await bot.waitForReplies(1);
   const { text, choices } = bot.replies[0];
   assert.match(text, /LINEでできること/);
+  assert.ok(choices.length <= 13, "LINE refuses more than 13 buttons");
   for (const [index, choice] of choices.entries()) {
     assert.ok(text.includes("・" + choice), choice);
     await bot.send(textEvent("U-guide", choice));
