@@ -156,8 +156,8 @@ async function summarizeMoney(month, script, callSheets) {
     }
   }
   const list = [...sites.values()].sort((a, b) => b.salesNet - a.salesNet || b.expenseNet - a.expenseNet);
-  // Sites with the same name but different IDs are told apart by the label, which has the ID.
-  const isShared = ({ name }) => list.filter((site) => site.name === name).length > 1;
+  // A name that another site has, or is labelled with, is replaced by the label, which is unique.
+  const isShared = (site) => list.some((other) => other !== site && (other.name === site.name || other.label === site.name));
   return {
     sales: sales.total, expenses: expenses.total, siteCount: list.length,
     sites: list.slice(0, MAX_SUMMARY_SITES).map((site) => ({ name: isShared(site) ? site.label : site.name, salesNet: site.salesNet, expenseNet: site.expenseNet }))
