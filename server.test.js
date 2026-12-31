@@ -73,7 +73,9 @@ async function startBot(t, { env = {}, openai, jarvis } = {}) {
   const asked = [];
   const replies = [];
   const waiters = [];
+  let wakes = 0;
   globalThis.fetch = async (url, options) => {
+    if (String(url) === "https://jarvis.test/health") { wakes++; return Response.json({ ok: true }); }
     const body = JSON.parse(options.body);
     if (String(url).startsWith("https://jarvis.test/")) return jarvis(body, options.headers);
     if (url.startsWith("https://api.openai.com/")) {
@@ -115,6 +117,7 @@ async function startBot(t, { env = {}, openai, jarvis } = {}) {
   return {
     asked,
     replies,
+    wakes: () => wakes,
     post,
     send: (...events) => post(JSON.stringify({ events })),
     async waitForReplies(count) {
@@ -430,4 +433,25 @@ test("JARVIS is woken without a token or any data, and a failure does no harm", 
   assert.equal(calls[0][0], "https://jarvis.example.com/health");
   assert.equal(calls[0][1].headers, undefined);
   assert.equal(calls[0][1].body, undefined);
+});
+
+test("a message wakes an idle JARVIS once, before it is needed, but not for refused senders", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 3600_000 }); // long after any earlier test
+  const env = { JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x", LINE_ALLOWED_USER_IDS: "U-staff" };
+  const bot = await startBot(t, { env, jarvis: () => Response.json({ ok: true, role: "staff" }) });
+  let count = 0;
+  const send = async (user, text) => { await bot.send(textEvent(user, text)); await bot.waitForReplies(++count); };
+  await send("U-other", "hello");
+  assert.equal(bot.wakes(), 0);
+  await send("U-staff", "hello");
+  await send("U-staff", "again");
+  assert.equal(bot.wakes(), 1);
+  t.mock.timers.setTime(Date.now() + 9 * 60_000);
+  await send("U-staff", "接続確認"); // an answer shows that it is awake
+  t.mock.timers.setTime(Date.now() + 9 * 60_000);
+  await send("U-staff", "more");
+  assert.equal(bot.wakes(), 1);
+  t.mock.timers.setTime(Date.now() + 11 * 60_000);
+  await send("U-staff", "later");
+  assert.equal(bot.wakes(), 2);
 });
