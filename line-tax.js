@@ -37,12 +37,16 @@ function handles(message, source) {
 
 // 02-29 means the last day of February.
 function parseFiscalEnd(text) {
-  const match = /(\d{1,2})月(?:(\d{1,2})日|末)/.exec(text);
+  const day = String.raw`(\d{1,2})月(?:(\d{1,2})日|末)`;
+  const all = [...text.matchAll(new RegExp(day, "g"))];
+  // With several dates, only one that is said to be the closing day or the end of a period counts.
+  const match = new RegExp(String.raw`決算日[はが:\s]*(?:\d{4}年)?${day}`).exec(text) || new RegExp(day + "の?決算").exec(text) ||
+    new RegExp(String.raw`(?:から|[~〜～-])\s*(?:\d{4}年)?${day}`).exec(text) || (all.length === 1 ? all[0] : null);
   const month = Number(match?.[1]);
   if (!match || month < 1 || month > 12) return null;
   const last = new Date(Date.UTC(2028, month, 0)).getUTCDate();
-  const day = match[2] ? Number(match[2]) : last;
-  return day >= 1 && day <= last ? `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` : null;
+  const date = match[2] ? Number(match[2]) : last;
+  return date >= 1 && date <= last ? `${String(month).padStart(2, "0")}-${String(date).padStart(2, "0")}` : null;
 }
 
 const isMonthEnd = (value) => Number(value.slice(3)) === new Date(Date.UTC(2028, Number(value.slice(0, 2)), 0)).getUTCDate();
@@ -74,7 +78,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   drafts.delete(userId);
   const fiscalEnd = parseFiscalEnd(text);
   const consumption = /本則|簡易|免税/.exec(text)?.[0];
-  const withholding = /毎月|年2回/.exec(text)?.[0];
+  const withholding = /毎月|年2回/.exec(text.replace("年二回", "年2回"))?.[0];
   const missing = [!fiscalEnd && "決算日", !consumption && "消費税", !withholding && "源泉所得税"].filter(Boolean);
   if (missing.length) return { text: `次の項目が分かりませんでした:${missing.join("、")}\n\n${SETUP}` };
   for (const [key, old] of drafts) if (old.expiresAt <= now) drafts.delete(key);
@@ -82,7 +86,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   const entry = { settingId: "TX-" + crypto.randomUUID(), fiscalEnd, consumption, withholding };
   drafts.set(userId, { entry, expiresAt: now + DRAFT_TTL_MS });
   return {
-    text: `この内容で登録しますか?\n\n${showSettings(entry)}\n\n決算日は、定款か前回の申告書で確かめてください。`,
+    text: `この内容で登録しますか?\n\n${showSettings(entry)}\n\n決算日は、定款か前回の申告書で確かめてください。${fiscalEnd === "02-28" ? "\n月末の場合は「2月末」と送り直してください。うるう年の計算が変わります。" : ""}`,
     choices: [SAVE, CANCEL]
   };
 }

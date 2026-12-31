@@ -31,4 +31,15 @@ async function callJarvis(path, body) {
   return { status, result: null };
 }
 
-module.exports = { callJarvis, isConfigured };
+// A free server sleeps when idle and needs about a minute to start, so it is
+// started together with the bot. Nothing depends on the result.
+async function wakeJarvis() {
+  if (!isConfigured()) return;
+  try {
+    await fetch(new URL("/health", process.env.JARVIS_BASE_URL), { signal: AbortSignal.timeout(90_000) });
+  } catch (error) {
+    console.error("JARVIS did not wake up", { name: errorName(error) });
+  }
+}
+
+module.exports = { callJarvis, wakeJarvis, isConfigured };
