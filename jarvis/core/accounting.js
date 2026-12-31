@@ -2,7 +2,7 @@
 // Material for the bookkeeper and the tax accountant: consumption tax by rate,
 // entries that need checking, and two CSV files. It never states a tax payable:
 // that depends on the filing method, input tax rules and an accountant's review.
-const { SALES_SHEET, EXPENSE_SHEET, PAYMENT_SHEET, SALES_HEADERS, EXPENSE_HEADERS, PAYMENT_HEADERS, parseDate, parseSignedYen } = require("./financial-sheet-reader");
+const { SALES_SHEET, EXPENSE_SHEET, PAYMENT_SHEET, SALES_HEADERS, EXPENSE_HEADERS, PAYMENT_HEADERS, parseDate, parseSignedYen, inPeriod } = require("./financial-sheet-reader");
 
 const NOTE = "試算・整理用です。確定した税額や申告書ではありません。申告前に税理士の確認が必要です。";
 const UNKNOWN = "要確認";
@@ -10,10 +10,10 @@ const MAX_ISSUES = 50;
 
 // The first match wins. These are candidates; the accountant decides.
 const ACCOUNTS = [
-  [/外注|人工|応援/, "外注費"], [/材料|資材|生コン|砕石|鉄筋|木材/, "材料費"], [/ガソリン|軽油|燃料|給油/, "車両費"],
-  [/高速|駐車|電車|タクシー|交通|宿泊|ホテル/, "旅費交通費"], [/リース|レンタル/, "賃借料"], [/修理|修繕|車検/, "修繕費"],
+  [/外注|人工(?!芝|木|石|大理石)|応援/, "外注費"], [/材料|資材|生コン|砕石|鉄筋|木材/, "材料費"], [/ガソリン|軽油|燃料|給油/, "車両費"],
+  [/高速|駐車|電車|タクシー|交通|宿泊|ホテル/, "旅費交通費"], [/(?<!グ)リース|レンタル/, "賃借料"], [/修理|修繕|車検/, "修繕費"],
   [/保険/, "保険料"], [/印紙|自動車税|固定資産税/, "租税公課"], [/電話|通信|インターネット|切手/, "通信費"],
-  [/電気代|水道|ガス代|光熱/, "水道光熱費"], [/接待|会食/, "接待交際費"], [/工具|消耗|文具|事務用品/, "消耗品費"]
+  [/電気代|水道(代|料|光熱)|ガス代|光熱/, "水道光熱費"], [/接待|会食/, "接待交際費"], [/工具|消耗|文具|事務用品/, "消耗品費"]
 ];
 const accountFor = (text) => ACCOUNTS.find(([pattern]) => pattern.test(text))?.[1] || UNKNOWN;
 const moneyAccount = (method) => /現金/.test(method) ? "現金" : /カード/.test(method) ? "未払金" : /振込|引落|口座/.test(method) ? "普通預金" : UNKNOWN;
@@ -32,12 +32,12 @@ function readRows(rows, headers, sheetName) {
     .map((row) => (name) => String(row[headers.indexOf(name)] ?? "").trim());
 }
 
-function readEntries({ month, salesRows, expenseRows, paymentRows }) {
+function readEntries({ month, to, salesRows, expenseRows, paymentRows }) {
   const unreadable = [];
   const readKind = (rows, headers, sheetName, toEntry) => readRows(rows, headers, sheetName).flatMap((get) => {
     const entry = toEntry(get);
     // A row without a readable date could belong to any month.
-    if (entry.date && !entry.date.startsWith(month)) return [];
+    if (entry.date && !inPeriod(entry.date, month, to)) return [];
     const readable = entry.date && [entry.gross, entry.net ?? 0, entry.tax ?? 0].every((value) => value !== null);
     if (!readable) unreadable.push({ kind: "読めない行", sheet: sheetName, id: entry.id, date: entry.date || "", detail: "日付か金額を読めません" });
     return readable ? [entry] : [];
@@ -90,8 +90,8 @@ function summarizeTax(entries) {
   }).filter((line) => line.count);
 }
 
-function buildAccounting({ month, today, salesRows, expenseRows, paymentRows = null }) {
-  const entries = readEntries({ month, salesRows, expenseRows, paymentRows });
+function buildAccounting({ month, to = month, today, salesRows, expenseRows, paymentRows = null }) {
+  const entries = readEntries({ month, to, salesRows, expenseRows, paymentRows });
   const issues = findIssues(entries, today);
   const issueCounts = {};
   for (const issue of issues) issueCounts[issue.kind] = (issueCounts[issue.kind] || 0) + 1;
@@ -138,13 +138,17 @@ function buildJournalCsv({ entries }) {
   ]);
 }
 
-function buildReportCsv({ month, profit, attendance, accounting }) {
+function buildReportCsv({ month, to = month, months = [], profit, attendance, accounting }) {
   const missing = [["シートを読めないため、集計できません"]];
   const section = (title, rows) => [[title], ...rows, []];
   const taxRows = (name, lines) => lines.map((line) => [name, rateLabel(line.rate), line.count, line.netYen, line.taxYen]);
   const summary = accounting?.summary;
   return toCsv([
-    [`${month} 月次レポート`], [NOTE], [],
+    [`${to === month ? month : `${month}〜${to}`} 月次レポート`], [NOTE], [],
+    ...(months.length > 1 ? section("月別の収支(税抜)", [
+      ["月", "売上", "経費", "人件費", "差引"],
+      ...months.map((line) => [line.month, line.salesYen, line.expenseYen, line.laborYen, line.profitYen])
+    ]) : []),
     ...section("収支(税抜)", profit ? [
       ["", "売上", "経費", "人件費", "差引"],
       ...[{ name: "合計", ...profit.total }, ...profit.sites].map((site) => [site.name, site.salesYen, site.expenseYen, site.laborYen, site.profitYen]),

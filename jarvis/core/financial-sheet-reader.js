@@ -32,6 +32,10 @@ function parseSignedYen(value) {
   const number=Math.round(Number(raw));
   return Number.isSafeInteger(number)?number:null;
 }
+// Months are YYYY-MM. An empty month means the whole period.
+function inPeriod(date,month,to=month) {
+  return !month||(date.slice(0,7)>=month&&date.slice(0,7)<=to);
+}
 function indexHeaders(row, expected, sheetName) {
   if (!Array.isArray(row) || JSON.stringify(row.map(v=>String(v).trim()))!==JSON.stringify(expected)) {
     const error=new Error("財務シートの列見出しが想定と一致しません: "+sheetName);
@@ -42,7 +46,7 @@ function indexHeaders(row, expected, sheetName) {
 }
 function cell(row, map, key) { return row[map.get(key)]??""; }
 // Expenses that may already contain the labour cost calculated from daily reports.
-const LABOR=/外注|人工|労務|人件費|給与|給料|賃金|日当/;
+const LABOR=/外注|人工(?!芝|木|石|大理石)|労務|人件費|給与|給料|賃金|日当(?!た)/;
 // Rows entered in LINE have a site name but no site ID. They join the site whose ID
 // other rows give for the same name; a name with no ID, or with several, is its own site.
 // Labels leave out site names unless asked, because the totals are also sent to the AI.
@@ -55,7 +59,7 @@ function createSiteLabeler(rows,includeSiteNames) {
     idsByName.get(plain(name)).add(id);
     if (!nameById.has(id)) nameById.set(id,name);
   }
-  return ({id,name})=>{
+  const label=({id,name})=>{
     const ids=idsByName.get(plain(name));
     const siteId=id||(ids?.size===1?[...ids][0]:"");
     if (siteId) return includeSiteNames&&nameById.has(siteId)?nameById.get(siteId).slice(0,60)+"（"+siteId+"）":siteId;
@@ -63,6 +67,9 @@ function createSiteLabeler(rows,includeSiteNames) {
     if (!unnamed.has(plain(name))) unnamed.set(plain(name),includeSiteNames?name.slice(0,60):"現場ID未設定-"+(unnamed.size+1));
     return unnamed.get(plain(name));
   };
+  // Costs under several IDs cannot be matched to the name alone.
+  label.isAmbiguous=name=>idsByName.get(plain(name))?.size>1;
+  return label;
 }
 // Individual sales and expenses, and the function that names the site of a row.
 function readFinancialRecords({salesRows,expenseRows,includeSiteNames=false}) {
@@ -153,4 +160,4 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   };
 }
 
-module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen};
+module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod};

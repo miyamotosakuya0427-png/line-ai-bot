@@ -551,10 +551,14 @@ function recordPayment(ss, data) {
     ]);
     const first = column("入金済額") + 1;
     const formulas = invoices.getRange(index + 1, first, 1, 3).getFormulas()[0];
-    // 自動計算の式が入っている欄は、式を消さないよう書き換えない。
-    [received + amount, outstanding - amount, amount === outstanding ? "入金済" : "一部入金"].forEach((value, i) => {
-      if (!formulas[i]) invoices.getRange(index + 1, first + i).setValue(value);
-    });
+    const values = [received + amount, outstanding - amount, amount === outstanding ? "入金済" : "一部入金"];
+    if (formulas.some(Boolean)) {
+      // 自動計算の式が入っている欄は、式を消さないよう書き換えない。
+      values.forEach((value, i) => { if (!formulas[i]) invoices.getRange(index + 1, first + i).setValue(value); });
+    } else {
+      // 途中で中断して一部だけ変わらないよう、1回で書き込む。
+      invoices.getRange(index + 1, first, 1, 3).setValues([values]);
+    }
     audit("成功");
     return output({ ok: true, saved: true, outstandingYen: outstanding - amount });
   } finally {

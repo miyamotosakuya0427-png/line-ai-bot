@@ -76,3 +76,9 @@ test("only administrators can see it", async (t) => {
   for (const message of ["収支", "先月の現場別収支", "2025年3月の収支"]) assert.equal(bot.handles(message, source), true, message);
   assert.equal(bot.handles("収支を改善する方法", source), false);
 });
+
+test("artificial turf and sunlight work are not taken for labour cost", async (t) => {
+  const row = (item) => ["EX", "2026-12-01", "", "A邸", "材料費", item, "", 100, 0, 100, "", "", "", ""];
+  const ask = await start(t, { expenses: [row("人工芝"), row("日当たり改善の窓")] });
+  assert.doesNotMatch(await ask(ADMIN), /二重の可能性/);
+});

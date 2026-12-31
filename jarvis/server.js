@@ -624,9 +624,9 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (req.method!=="GET") return json(res,405,{ok:false,error:"Method Not Allowed"},{Allow:"GET"});
         if (!isAuthorized(req,ownerToken)) return json(res,ownerToken?401:503,{ok:false,error:ownerToken?"Owner authentication required":"Owner authentication is not configured"},ownerToken?{"WWW-Authenticate":"Bearer"}:{});
         try {
-          const month=url.searchParams.get("month");
-          if (url.pathname==="/v1/company/monthly") return json(res,200,await readMonthlyReview({month,callSheets,now}));
-          const file=await readMonthlyFile({type:url.searchParams.get("type"),month,callSheets,now});
+          const period={month:url.searchParams.get("month"),to:url.searchParams.get("to")};
+          if (url.pathname==="/v1/company/monthly") return json(res,200,await readMonthlyReview({...period,callSheets,now}));
+          const file=await readMonthlyFile({type:url.searchParams.get("type"),...period,callSheets,now});
           res.writeHead(200,{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":`attachment; filename="${file.name}"`,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
           return res.end(file.csv);
         }
