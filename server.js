@@ -5,6 +5,26 @@ const crypto = require("crypto");
 const PORT = process.env.PORT || 3000;
 
 /* =====================================================
+   ログ用: 会話本文・LINE ID・外部APIの応答本文を残さない
+   SafeError のメッセージだけは固定文なのでログに出してよい
+===================================================== */
+
+class SafeError extends Error {}
+
+function describeError(error) {
+
+  const code =
+    error?.cause?.code || error?.code || "none";
+
+  if (error instanceof SafeError) {
+    return error.message;
+  }
+
+  return `${error?.name || "Error"} (code: ${code})`;
+
+}
+
+/* =====================================================
 
    OpenAI
 
@@ -16,7 +36,7 @@ async function getAIReply(message) {
 
   if (!apiKey) {
 
-    throw new Error("OPENAI_API_KEY が設定されていません");
+    throw new SafeError("OPENAI_API_KEY が設定されていません");
 
   }
 
@@ -78,14 +98,6 @@ async function getAIReply(message) {
 
   );
 
-  console.log(
-
-    "OpenAI RESPONSE:",
-
-    JSON.stringify(data)
-
-  );
-
   /* ---------------------------------------------
 
      OpenAI APIエラー
@@ -94,20 +106,8 @@ async function getAIReply(message) {
 
   if (!response.ok) {
 
-    console.error(
-
-      "OpenAI API ERROR:",
-
-      JSON.stringify(data)
-
-    );
-
-    throw new Error(
-
-      data?.error?.message ||
-
-      "OpenAI API error"
-
+    throw new SafeError(
+      `OpenAI API error: status ${response.status}, code ${data?.error?.code || data?.error?.type || "unknown"}`
     );
 
   }
@@ -227,14 +227,11 @@ async function getAIReply(message) {
   --------------------------------------------- */
 
   console.error(
-
-    "OpenAIの回答テキストを取得できませんでした:",
-
-    JSON.stringify(data)
-
+    "OpenAIの回答テキストを取得できませんでした。status:",
+    data?.status || "unknown"
   );
 
-  throw new Error(
+  throw new SafeError(
 
     "OpenAI response text not found"
 
@@ -302,7 +299,7 @@ async function replyToLINE(
 
   if (!accessToken) {
 
-    throw new Error(
+    throw new SafeError(
 
       "LINE_CHANNEL_ACCESS_TOKEN が設定されていません"
 
@@ -372,20 +369,10 @@ async function replyToLINE(
 
   );
 
-  console.log(
-
-    "LINE RESPONSE:",
-
-    data
-
-  );
-
   if (!response.ok) {
 
-    throw new Error(
-
-      `LINE API error: ${response.status} ${data}`
-
+    throw new SafeError(
+      `LINE API error: status ${response.status}`
     );
 
   }
@@ -567,11 +554,8 @@ const server = http.createServer(
             JSON.parse(body);
 
           console.log(
-
-            "LINE WEBHOOK:",
-
-            JSON.stringify(data)
-
+            "LINE WEBHOOK events:",
+            Array.isArray(data.events) ? data.events.length : 0
           );
 
           /* ---------------------------------------
@@ -613,11 +597,8 @@ const server = http.createServer(
               event.message.text;
 
             console.log(
-
-              "LINE MESSAGE:",
-
-              userMessage
-
+              "LINE MESSAGE length:",
+              userMessage.length
             );
 
             /* -------------------------------------
@@ -655,11 +636,8 @@ const server = http.createServer(
                 );
 
               console.log(
-
-                "AI REPLY:",
-
-                aiReply
-
+                "AI REPLY length:",
+                aiReply.length
               );
 
               /* -----------------------------------
@@ -685,11 +663,8 @@ const server = http.createServer(
             } catch (error) {
 
               console.error(
-
                 "AI PROCESSING ERROR:",
-
-                error
-
+                describeError(error)
               );
 
               /* -----------------------------------
@@ -711,11 +686,8 @@ const server = http.createServer(
               } catch (lineError) {
 
                 console.error(
-
                   "LINE ERROR:",
-
-                  lineError
-
+                  describeError(lineError)
                 );
 
               }
@@ -727,11 +699,8 @@ const server = http.createServer(
         } catch (error) {
 
           console.error(
-
             "SERVER ERROR:",
-
-            error
-
+            describeError(error)
           );
 
         }
