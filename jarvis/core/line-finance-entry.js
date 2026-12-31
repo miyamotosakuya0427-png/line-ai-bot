@@ -56,27 +56,27 @@ function buildRow(input, recordedAt) {
   return { sheetName: kind.sheet, row: kind.headers.map((header) => cells[header] ?? "") };
 }
 
-function activeLink(rows, lineUserId) {
+function activeLinks(rows) {
   const header = Array.isArray(rows?.[0]) ? rows[0].map((value) => String(value).trim()) : [];
   const [line, role, status] = ["LINEユーザーID", "権限", "状態"].map((name) => header.indexOf(name));
   if ([line, role, status].some((index) => index < 0)) throw fail(503, "LINE連携シートの見出しを確認してください");
-  const links = rows.slice(1).filter((row) => Array.isArray(row) &&
-    String(row[line] ?? "").trim() === lineUserId &&
-    String(row[status] ?? "").trim() === "有効");
-  if (!links.length) return null;
-  return {
-    isAdmin: links.some((row) => String(row[role] ?? "").trim() === "管理者"),
-    employeeId: String(links[0][3] ?? "").trim(),
-    employeeName: String(links[0][4] ?? "").trim()
-  };
+  return rows.slice(1).filter((row) => Array.isArray(row) && String(row[status] ?? "").trim() === "有効").map((row) => ({
+    lineUserId: String(row[line] ?? "").trim(),
+    isAdmin: String(row[role] ?? "").trim() === "管理者",
+    employeeId: String(row[3] ?? "").trim(),
+    employeeName: String(row[4] ?? "").trim()
+  }));
+}
+
+async function readActiveLinks(callSheets) {
+  return activeLinks(await readAllRows((range) => callSheets("readRows", range), LINK_SHEET));
 }
 
 async function requireLink(lineUserId, callSheets) {
   if (typeof lineUserId !== "string" || !/^U[0-9a-f]{32}$/i.test(lineUserId)) throw fail(400, "Invalid LINE user ID");
-  const rows = await readAllRows((range) => callSheets("readRows", range), LINK_SHEET);
-  const link = activeLink(rows, lineUserId);
-  if (!link) throw fail(403, "有効な従業員LINE連携が必要です");
-  return link;
+  const links = (await readActiveLinks(callSheets)).filter((link) => link.lineUserId === lineUserId);
+  if (!links.length) throw fail(403, "有効な従業員LINE連携が必要です");
+  return { ...links[0], isAdmin: links.some((link) => link.isAdmin) };
 }
 
 function requireAdmin(link) {
@@ -128,4 +128,4 @@ async function summarizeMonth({ input, callSheets }) {
   return { ok: true, scope: link.isAdmin ? "company" : "own", month: input.month, ...summary };
 }
 
-module.exports = { requireLink, listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };
+module.exports = { requireLink, requireAdmin, readActiveLinks, listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };
