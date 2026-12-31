@@ -340,6 +340,11 @@ test("a payment sent again with another starting amount, or followed by a doubtf
   assert.equal(send({}), "saved");
   assert.deepEqual([app.payments().length, ...invoice()], [1, 100, 1099900, "一部入金"]);
 
+  // Nor does a space in the ID that is sent.
+  const other = { paymentId: "PA-1 ", receivedYen: 100, amountYen: 100 };
+  assert.equal(send(other), "conflict");
+  assert.deepEqual([app.payments().length, ...invoice()], [1, 100, 1099900, "一部入金"]);
+
   // Without the amount kept at the first time there is nothing to compare with.
   app.payments()[0][9] = "";
   assert.equal(send({}), "unrepaired");

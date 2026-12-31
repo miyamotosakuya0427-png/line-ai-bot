@@ -112,6 +112,9 @@ async function reviewRequest(action, recordId, userId) {
   const choices = [{ label: "承認待ちを見る", text: LIST_PENDING }];
   if (!result) return { text: "処理を確認できませんでした。承認待ちの一覧で確認してください。", choices };
   if (!result.found) return { text: "申請が見つかりません。", choices };
+  if (result.status === "要確認") {
+    return { text: "処理していません。「05 経費」に同じ経費IDで内容の違う行か、重複した行があります。シートを確認してから、もう一度操作してください。", choices };
+  }
   return { text: result.changed ? `経費を${action}しました。` : `すでに処理済みです(${result.status})。`, choices };
 }
 
