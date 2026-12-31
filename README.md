@@ -1,1 +1,29 @@
 # line-ai-bot
+
+株式会社Oneの業務AI。別々に動く2つのサービスが入っています。
+
+| 場所 | 内容 | 起動 |
+|---|---|---|
+| `server.js` | LINE Bot(AIへの質問、日報の登録) | `node server.js` |
+| `jarvis/` | ONE JARVIS(日報・売上・承認などの管理) | `jarvis/README.md` を参照 |
+| `apps-script/` | Googleスプレッドシートとの接続 | `apps-script/README.md` を参照 |
+
+## LINE Botの環境変数
+
+| 名前 | 必須 | 内容 |
+|---|---|---|
+| `LINE_CHANNEL_SECRET` / `LINE_CHANNEL_ACCESS_TOKEN` | はい | LINE Messaging API |
+| `OPENAI_API_KEY` | はい | OpenAI |
+| `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。未設定なら誰でも使える |
+| `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
+| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報を登録できる |
+
+## LINEでの日報登録
+
+1. 32文字以上のランダムな英数字を作り、LINE BotとJARVISの両方に `JARVIS_LINE_BOT_TOKEN` として設定する。
+2. LINE Botに、JARVISのURLを `JARVIS_BASE_URL` として設定する。
+3. 従業員は、JARVISの `/line-link` でLINE連携を申請し、管理者の承認を受ける。
+
+LINEログインとMessaging APIのチャネルは、同じプロバイダーに置く必要があります。別のプロバイダーだとユーザーIDが一致せず、登録できません。
+
+使い方は、Botに「日報」と送ると表示されます。AIが整理した内容を本人が確認し、「日報を登録」を押すと保存されます。

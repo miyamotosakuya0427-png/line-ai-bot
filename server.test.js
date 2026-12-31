@@ -56,7 +56,7 @@ const SECRET = "test-channel-secret";
 const realFetch = globalThis.fetch;
 
 // Starts the real server with OpenAI and LINE replaced by local stubs.
-async function startBot(t, { env = {}, openai } = {}) {
+async function startBot(t, { env = {}, openai, jarvis } = {}) {
   const settings = {
     LINE_CHANNEL_SECRET: SECRET,
     LINE_CHANNEL_ACCESS_TOKEN: "test-access-token",
@@ -64,6 +64,8 @@ async function startBot(t, { env = {}, openai } = {}) {
     LINE_ALLOWED_USER_IDS: "",
     LINE_DAILY_LIMIT: "",
     LINE_DAILY_TOTAL_LIMIT: "",
+    JARVIS_BASE_URL: "",
+    JARVIS_LINE_BOT_TOKEN: "",
     ...env
   };
   const previous = Object.fromEntries(Object.keys(settings).map((k) => [k, process.env[k]]));
@@ -73,14 +75,20 @@ async function startBot(t, { env = {}, openai } = {}) {
   const waiters = [];
   globalThis.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
+    if (String(url).startsWith("https://jarvis.test/")) return jarvis(body, options.headers);
     if (url.startsWith("https://api.openai.com/")) {
-      const question = body.input[0].content[0].text;
+      const question = typeof body.input === "string" ? body.input : body.input[0].content[0].text;
       asked.push(question);
       if (openai) return openai(question);
       return Response.json({ output_text: "answer:" + question });
     }
     assert.equal(url, "https://api.line.me/v2/bot/message/reply");
-    replies.push({ token: body.replyToken, text: body.messages[0].text });
+    const { text, quickReply } = body.messages[0];
+    replies.push({
+      token: body.replyToken,
+      text,
+      ...(quickReply && { choices: quickReply.items.map((item) => item.action.text) })
+    });
     for (const waiter of waiters.splice(0)) waiter();
     return Response.json({});
   };
@@ -214,4 +222,49 @@ test("an AI failure sends an apology and keeps message text out of the logs", as
   assert.match(bot.replies[0].text, /エラーが発生しました/);
   assert.ok(logged.length > 0);
   assert.doesNotMatch(logged.join("\n"), /private-message|upstream-detail|U-private/);
+});
+
+const REPORT_ENV = { JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "b".repeat(40) };
+const REPORT = {
+  workDate: "2026-12-31", siteName: "A邸", workDetails: "配管", startTime: "08:00", endTime: "17:00",
+  equipment: null, materials: null, notes: null, breakMinutes: 60, workerCount: 2
+};
+
+test("a daily report is drafted, confirmed and sent to JARVIS as the signed-in sender", async (t) => {
+  const sent = [];
+  const bot = await startBot(t, {
+    env: { ...REPORT_ENV, LINE_DAILY_LIMIT: "1" },
+    openai: () => Response.json({ output_text: JSON.stringify(REPORT) }),
+    jarvis: (body, headers) => {
+      sent.push({ body, headers });
+      return Response.json({ ok: true, saved: true }, { status: 201 });
+    }
+  });
+  await bot.send(textEvent("U-worker", "日報"));
+  await bot.waitForReplies(1);
+  assert.match(bot.replies[0].text, /例\)/);
+  await bot.send(textEvent("U-worker", "日報 今日 A邸 8時〜17時 2人 配管"));
+  await bot.waitForReplies(2);
+  assert.deepEqual(bot.replies[1].choices, ["日報を登録", "日報をやめる"]);
+  assert.equal(sent.length, 0);
+  // Confirming needs no AI, so it works even with the daily limit used up.
+  await bot.send(textEvent("U-worker", "日報を登録"));
+  await bot.waitForReplies(3);
+  assert.match(bot.replies[2].text, /登録しました/);
+  assert.equal(sent[0].body.lineUserId, "U-worker");
+  assert.equal(sent[0].headers.Authorization, "Bearer " + REPORT_ENV.JARVIS_LINE_BOT_TOKEN);
+  assert.equal(bot.asked.length, 1);
+});
+
+test("report messages are ordinary questions in groups and when JARVIS is not configured", async (t) => {
+  const bot = await startBot(t, { env: REPORT_ENV });
+  await bot.send(textEvent("U-worker", "日報 group", {
+    source: { type: "group", groupId: "G1", userId: "U-worker" }
+  }));
+  await bot.waitForReplies(1);
+  assert.equal(bot.replies[0].text, "answer:日報 group");
+  process.env.JARVIS_BASE_URL = "";
+  await bot.send(textEvent("U-worker", "日報 off"));
+  await bot.waitForReplies(2);
+  assert.equal(bot.replies[1].text, "answer:日報 off");
 });
