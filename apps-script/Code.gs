@@ -87,7 +87,7 @@ function doPost(e) {
       const lock = LockService.getScriptLock();
       lock.waitLock(10000);
       try {
-        sheet.getRange(sheet.getLastRow() + 1, 1, safeRows.length, width).setValues(safeRows);
+        addRows(sheet, safeRows);
       } finally {
         lock.releaseLock();
       }
@@ -246,7 +246,7 @@ function appendAuditEvent(ss, row) {
       throw new Error("監査ログシートの見出しが想定と異なります");
     }
   }
-  sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  addRows(sheet, [row]);
 }
 
 
@@ -284,8 +284,8 @@ function appendDailyReport(ss, data) {
       report.siteName, report.workDetails, report.startTime, report.endTime,
       Number(report.breakMinutes), Number(report.workerCount), report.equipment || "",
       report.materials || "", report.notes || ""
-    ].map(value => typeof value === "string" && /^\s*=/.test(value) ? "'" + value : value);
-    sheet.getRange(sheet.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+    ].map(asCell);
+    addRows(sheet, [values]);
     return output({ ok: true, saved: true });
   } finally {
     lock.releaseLock();
@@ -394,7 +394,7 @@ function changeDailyReport(ss, data) {
         key === "breakMinutes" || key === "workerCount" ? Number(changes[key]) : String(changes[key] || "")
       );
       sheet.getRange(index + 1, 3).setValue(changes.workDate);
-      sheet.getRange(index + 1, 6, 1, after.length).setValues([after.map(escapeFormula)]);
+      sheet.getRange(index + 1, 6, 1, after.length).setValues([after.map(asCell)]);
     }
     return output({ ok: true, found: true, changed: true, cancelled: cancel });
   } finally {
@@ -402,8 +402,22 @@ function changeDailyReport(ss, data) {
   }
 }
 
-function escapeFormula(value) {
-  return typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value;
+/**
+ * 入力された文字を、シートに勝手に変換されない形にする。
+ * 「=…」は数式、「10-5」は日付、「090…」は数字に変わるため、先頭に ' を付けて文字のまま保存する。
+ * 日付(2026-12-31)と時刻(08:00)は、シートで計算に使えるようそのまま渡す。
+ */
+function asCell(value) {
+  if (typeof value !== "string" || /^(\d{4}-\d{2}-\d{2}|\d{2}:\d{2})$/.test(value)) return value;
+  return /^\s*[=+\-@.(\d０-９¥￥$]/.test(value) ? "'" + value : value;
+}
+
+/** 最後の行の下に書き込む。シートの行が足りなければ増やす。 */
+function addRows(sheet, rows) {
+  const start = sheet.getLastRow() + 1;
+  const missing = start + rows.length - 1 - sheet.getMaxRows();
+  if (missing > 0) sheet.insertRowsAfter(sheet.getMaxRows(), missing);
+  sheet.getRange(start, 1, rows.length, rows[0].length).setValues(rows);
 }
 
 const FINANCIAL_HEADERS = {
@@ -423,7 +437,7 @@ function appendRowOnce(sheet, row) {
     const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
     if (existing.includes(String(row[0]))) return false;
   }
-  sheet.getRange(lastRow + 1, 1, 1, row.length).setValues([row.map(escapeFormula)]);
+  addRows(sheet, [row.map(asCell)]);
   return true;
 }
 
@@ -708,7 +722,7 @@ function registerOneEmployees() {
       }
       rows.push([id, name, "", "", "", "", "", "", new Date(), "有効", "区分:" + category]);
     });
-    if (rows.length) sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, 11).setValues(rows);
+    if (rows.length) addRows(sheet, rows);
     Logger.log("新規登録：" + rows.length + "名");
     Logger.log("登録済み：" + (people.length - rows.length) + "名");
   } finally {

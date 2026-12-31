@@ -1,0 +1,41 @@
+"use strict";
+
+// Lists what can be done in LINE. Shown only where those features are available.
+const { isConfigured } = require("./jarvis-client");
+
+const COMMAND = /^(使い方|ヘルプ|メニュー|できること|何ができる)[??]?$/;
+
+const GUIDE = `LINEでできること
+
+【日報】
+・日報 … 書き方の説明
+・日報一覧 … 登録した日報の確認・訂正・取消
+
+【お金】
+・経費 … 書き方の説明(スタッフは申請になります)
+・経費状況 … 申請した経費の状況
+
+【集計】
+・今月の勤怠 … 出勤日数と作業時間
+・今月の集計 … 日報の件数と時間
+
+【管理者だけ】
+・売上 … 書き方の説明
+・経費承認 … 申請の承認・却下
+・今日の未提出 … 日報が届いていない人
+・集計と勤怠は、会社全体が表示されます
+
+「今月」は「先月」「12月」にも変えられます。
+それ以外の文章には、AIが答えます。`;
+
+const CHOICES = ["日報", "日報一覧", "経費", "経費状況", "今月の勤怠", "今月の集計", "売上", "経費承認", "今日の未提出"];
+
+function handles(message, source) {
+  return isConfigured() && source?.type === "user" && Boolean(source.userId) && COMMAND.test(message);
+}
+
+async function handleCommand() {
+  return { text: GUIDE, choices: CHOICES };
+}
+
+module.exports = { handles, handleCommand, CHOICES };

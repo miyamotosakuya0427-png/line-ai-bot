@@ -13,7 +13,14 @@ const [ADMIN, STAFF, OTHER, UNLINKED] = ["a", "b", "c", "d"].map(id);
 
 function makeSheet(rows) {
   // Like Sheets, a leading apostrophe marks text and is not part of the value.
-  const store = (value) => typeof value === "string" ? value.replace(/^'/, "") : value;
+  // Other text is converted when it looks like a number or a date.
+  const store = (value) => {
+    if (typeof value !== "string") return value;
+    if (value.startsWith("'")) return value.slice(1);
+    if (/^\d+$/.test(value)) return Number(value);
+    return /^\d{1,2}[-/]\d{1,2}$/.test(value) ? "2026-" + value.split(/[-/]/).map((part) => part.padStart(2, "0")).join("-") : value;
+  };
+  let maxRows = Math.max(1000, rows.length);
   return {
     rows,
     writes: [],
@@ -23,8 +30,11 @@ function makeSheet(rows) {
       getValues: () => rows.map((row) => [...row]),
       getDisplayValues: () => rows.map((row) => row.map((value) => String(value ?? "")))
     }),
-    deleteRow: (row) => { rows.splice(row - 1, 1); },
+    getMaxRows: () => maxRows,
+    insertRowsAfter: (row, count) => { maxRows += count; },
+    deleteRow: (row) => { rows.splice(row - 1, 1); maxRows--; },
     getRange(row, column, height = 1, width = 1) {
+      if (row + height - 1 > maxRows) throw new Error("The coordinates of the range are outside the dimensions of the sheet.");
       return {
         getDisplayValues: () => Array.from({ length: height }, (_, r) =>
           Array.from({ length: width }, (_, c) => String(rows[row - 1 + r]?.[column - 1 + c] ?? ""))),

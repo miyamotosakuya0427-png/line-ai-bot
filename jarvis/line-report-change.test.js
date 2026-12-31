@@ -226,3 +226,26 @@ test("choosing a report replaces an earlier message the AI is still reading", as
   assert.match((await drafting).text, /この内容は使いませんでした/);
   assert.match((await app.correct(STAFF, { workerCount: 4 })).text, /人数:3 → 4/);
 });
+
+test("text that looks like a number, date or formula is stored exactly as written", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF, { siteName: "10-5", notes: "09012345678", materials: "+81", equipment: "3/4" });
+  const text = () => [5, 11, 12, 13].map((column) => app.reports()[0][column]);
+  assert.deepEqual(text(), ["10-5", "3/4", "+81", "09012345678"]);
+  await app.pick(STAFF, "1を訂正");
+  await app.correct(STAFF, { siteName: "11-6" });
+  await app.say(STAFF, "日報の訂正を確定");
+  assert.deepEqual(text(), ["11-6", "3/4", "+81", "09012345678"]);
+  assert.equal(app.history()[0][9], "10-5");
+  assert.equal(app.sheets["03 日報"].writes.at(1)[0][2], "2026-12-30", "dates stay dates");
+});
+
+test("reports can still be saved and corrected after the first 1000 rows", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const { rows } = app.sheets["03 日報"];
+  while (rows.length < 1000) rows.push([...rows[1].slice(0, 2), "2025-01-01", "EMP999", "", "", "", "", "", 0, 1, "", "", ""]);
+  await app.submit(STAFF, { workDate: "2026-12-31", siteName: "千件目" });
+  assert.equal(rows.length, 1001);
+  assert.match((await app.say(STAFF, "日報一覧")).text, /千件目/);
+});
