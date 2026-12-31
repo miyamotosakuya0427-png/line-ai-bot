@@ -63,20 +63,32 @@ const LABOR=/外注|人工(?!芝|木|石|大理石)|労務|人件費|給与|給�
 // Labels leave out site names unless asked, because the totals are also sent to the AI.
 function createSiteLabeler(rows,includeSiteNames) {
   const plain=name=>name.normalize("NFKC").replace(/\s/g,"").toLowerCase();
-  const idsByName=new Map(), nameById=new Map(), unnamed=new Map();
+  const idsByName=new Map(), nameById=new Map(), labels=new Map(), used=new Set();
   for (const {id,name} of rows) {
     if (!id||!plain(name)) continue;
     if (!idsByName.has(plain(name))) idsByName.set(plain(name),new Set());
     idsByName.get(plain(name)).add(id);
     if (!nameById.has(id)) nameById.set(id,name);
   }
+  // Amounts are grouped by label, so two sites never get the same one, even when their
+  // names are cut to the same text or one is written like another's label.
+  const labelFor=(key,text)=>{
+    if (!labels.has(key)) {
+      let unique=text;
+      for (let number=2;used.has(unique);number++) unique=text+"〔"+number+"〕";
+      used.add(unique);
+      labels.set(key,unique);
+    }
+    return labels.get(key);
+  };
+  let withoutId=0;
   const label=({id,name})=>{
     const ids=idsByName.get(plain(name));
     const siteId=id||(ids?.size===1?[...ids][0]:"");
-    if (siteId) return includeSiteNames&&nameById.has(siteId)?nameById.get(siteId).slice(0,60)+"（"+siteId+"）":siteId;
-    if (!plain(name)) return "現場の記載なし";
-    if (!unnamed.has(plain(name))) unnamed.set(plain(name),includeSiteNames?name.slice(0,60):"現場ID未設定-"+(unnamed.size+1));
-    return unnamed.get(plain(name));
+    if (siteId) return labelFor("id:"+siteId,includeSiteNames&&nameById.has(siteId)?nameById.get(siteId).slice(0,60)+"（"+siteId+"）":siteId);
+    if (!plain(name)) return labelFor("none","現場の記載なし");
+    const key="name:"+plain(name);
+    return labels.get(key)||labelFor(key,includeSiteNames?name.slice(0,60):"現場ID未設定-"+ ++withoutId);
   };
   // Costs under several IDs cannot be matched to the name alone.
   label.isAmbiguous=name=>idsByName.get(plain(name))?.size>1;
