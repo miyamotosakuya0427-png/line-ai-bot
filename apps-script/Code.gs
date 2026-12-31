@@ -530,10 +530,13 @@ function reviewExpenseRequest(ss, data) {
     const current = String(row[column("状態")]);
     if (current !== "確認待ち") return output({ ok: true, found: true, changed: false, status: current });
 
-    const approve = data.decision === "approve";
-    const status = approve ? "承認済み" : "却下";
     const expected = FINANCIAL_HEADERS[EXPENSE_SHEET_NAME];
     const target = ss.getSheetByName(EXPENSE_SHEET_NAME);
+    // 承認の転記後に中断した申請を却下すると、経費だけが残ってしまう。転記済みなら承認として完了させる。
+    const copied = Boolean(target) && target.getLastRow() >= 2 &&
+      target.getRange(2, 1, target.getLastRow() - 1, 1).getDisplayValues().flat().includes(recordId);
+    const approve = data.decision === "approve" || copied;
+    const status = approve ? "承認済み" : "却下";
     if (approve && (!target || !headersMatch(target, expected))) return output({ ok: false, error: "Financial sheet is unavailable" });
     const audit = result => appendAuditEvent(ss, [
       new Date(), adminLineUserId, approve ? "経費承認" : "経費却下", recordId,
@@ -544,7 +547,7 @@ function reviewExpenseRequest(ss, data) {
     if (approve) appendRowOnce(target, row.slice(0, expected.length));
     sheet.getRange(index + 1, column("状態") + 1, 1, 3).setValues([[status, adminLineUserId, new Date()]]);
     audit("成功");
-    return output({ ok: true, found: true, changed: true, status: status });
+    return output({ ok: true, found: true, changed: approve === (data.decision === "approve"), status: status });
   } finally {
     lock.releaseLock();
   }

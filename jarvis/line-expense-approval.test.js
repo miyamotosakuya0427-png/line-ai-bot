@@ -102,3 +102,14 @@ test("administrators still save directly, long lists are cut, and unknown IDs ar
   assert.equal(list.choices.length, 10);
   assert.match((await app.say(ADMIN, "経費承認 EX-" + crypto.randomUUID())).text, /見つかりません/);
 });
+
+test("rejecting a request whose approval was cut off after the copy reports it as approved", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const { rows } = app.sheets["15 経費申請"];
+  app.sheets["05 経費"].rows.push(rows[1].slice(0, 14));
+  const reply = await app.say(ADMIN, `経費却下 ${rows[1][0]}`);
+  assert.match(reply.text, /すでに処理済みです\(承認済み\)/);
+  assert.equal(rows[1][17], "承認済み");
+  assert.equal(app.sheets["05 経費"].rows.length, 2);
+});
