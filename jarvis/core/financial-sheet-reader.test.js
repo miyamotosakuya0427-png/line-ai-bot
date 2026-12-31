@@ -14,11 +14,14 @@ test("fails closed on unknown headers",()=>{
  assert.throws(()=>readFinancialSheets({salesRows:[["売上ID","別の日付"]],expenseRows:expenses}),/見出し/);
 });
 test("counts unreadable rows instead of hiding them, and includes negative corrections",()=>{
- const row=(date,net,gross=net)=>["S",date,"P1","現場","","",net,"",gross,"","",""];
+ let n=1;const row=(date,net,gross=net)=>["S-"+ ++n,date,"P1","現場","","",net,"",gross,"","",""];
  const result=readFinancialSheets({salesRows:[...sales,row("2026/02/30","100"),row("2026/11/01","未定"),row("2026/11/01","100",""),row("2026/11/03","-100,000"),Array(12).fill("")],expenseRows:expenses});
  assert.equal(result.revenueYen,900000);assert.equal(result.salesRecordCount,2);assert.equal(result.skippedSalesRows,3);
  assert.match(result.completeness,/全件[\s\S]*読めない3行/);
  assert.doesNotMatch(readFinancialSheets({salesRows:sales,expenseRows:expenses}).completeness,/含みません/);
+ const twice=readFinancialSheets({salesRows:[...sales,sales[1]],expenseRows:expenses});
+ assert.deepEqual([twice.revenueYen,twice.salesRecordCount,twice.heldSalesRows,twice.skippedSalesRows],[0,0,2,0]);
+ assert.match(twice.completeness,/不一致がある2行（売上2行、経費0行）/);
 });
 test("does not expose customers, payees, invoice ids, receipts or notes",()=>{
  const result=readFinancialSheets({salesRows:sales,expenseRows:expenses});
@@ -58,8 +61,9 @@ test("fails closed on duplicate invoice ids and invalid due dates",()=>{
 });
 
 test("rows without a site ID are grouped by site name, and join a known site ID",()=>{
- const sale=(id,name,net)=>["S","2026/11/01",id,name,"","",net,"0",net,"","",""];
- const cost=(id,name,net)=>["E","2026/11/01",id,name,"","","",net,"0",net,"","","",""];
+ let n=0;
+ const sale=(id,name,net)=>["S"+ ++n,"2026/11/01",id,name,"","",net,"0",net,"","",""];
+ const cost=(id,name,net)=>["E"+ ++n,"2026/11/01",id,name,"","","",net,"0",net,"","","",""];
  const input={
   salesRows:[SALES_HEADERS,sale("P1","A邸","1000"),sale("","Ａ 邸","200"),sale("","B邸","300"),sale("P2","C邸","1"),sale("P3","C邸","2"),sale("","C邸","50")],
   expenseRows:[EXPENSE_HEADERS,cost("","A邸","40"),cost("","B邸","30"),cost("","","5")]

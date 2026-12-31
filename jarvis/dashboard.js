@@ -44,6 +44,8 @@ function renderProfit(box,profit){
  if(profit.daysWithoutRate)warnings.push("単価が空欄の人："+profit.daysWithoutRate+"日分が人件費に入っていません");
  if(profit.peopleWithoutReport)warnings.push("日報の人数に書かれ、本人の日報がない人：延べ"+profit.peopleWithoutReport+"人が人件費に入っていません");
  if(profit.possibleDoubleYen)warnings.push("経費に外注費や給与が"+yen(profit.possibleDoubleYen)+"あります。人件費と二重の可能性があります");
+ const held=[["売上",profit.held.sales],["経費",profit.held.expenses]].filter(item=>item[1].count).map(item=>item[0]+item[1].count+"件 "+yen(item[1].yen)).join("、");
+ if(held)warnings.push("IDの重複か金額の不一致で保留にし、入れていないもの："+held+"。シートを直すと入ります");
  if(skipped)warnings.push("日付や数字を読めず、入っていないもの："+skipped);
  if(warnings.length)addCard(box,"⚠ 確認してください",warnings);
  if(profit.months.length>1)for(const line of profit.months)addCard(box,line.month.replace("-","年")+"月　差引 "+yen(line.profitYen),[profitLine(line)]);

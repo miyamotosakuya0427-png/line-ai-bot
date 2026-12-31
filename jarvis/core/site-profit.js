@@ -33,7 +33,7 @@ function divide(amount, weights) {
 
 // An empty month means the whole period.
 function calculateSiteProfit({ month, to = month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES, budgets = [] }) {
-  const { records, sales, expenses, siteLabel } = readFinancialRecords({ salesRows, expenseRows, includeSiteNames: true });
+  const { records, held, sales, expenses, siteLabel } = readFinancialRecords({ salesRows, expenseRows, includeSiteNames: true });
   const rates = readDayRates(employeeRows);
   const sites = new Map();
   const site = (name) => {
@@ -71,7 +71,12 @@ function calculateSiteProfit({ month, to = month, salesRows, expenseRows, report
   const list = [...sites.values()].map((item) => ({ ...item, profitYen: item.salesYen - item.expenseYen - item.laborYen }))
     .sort((a, b) => b.salesYen - a.salesYen || a.profitYen - b.profitYen);
   const sum = (key) => list.reduce((total, item) => total + item[key], 0);
+  const heldOf = (kind) => {
+    const found = held.filter((item) => item.kind === kind && inPeriod(item.date, month, to));
+    return { count: found.length, yen: found.reduce((total, item) => total + item.amountYen, 0) };
+  };
   return {
+    held: { sales: heldOf("revenue"), expenses: heldOf("expense") },
     total: { salesYen: sum("salesYen"), expenseYen: sum("expenseYen"), laborYen: sum("laborYen"), profitYen: sum("profitYen") },
     sites: list.slice(0, maxSites), siteCount: list.length,
     daysWithoutRate, peopleWithoutReport, possibleDoubleYen,

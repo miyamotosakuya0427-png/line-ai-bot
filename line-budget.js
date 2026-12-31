@@ -77,7 +77,7 @@ async function listBudgets(page, userId) {
   const { status, result } = await callJarvis("/v1/line-bot/budgets/list", { lineUserId: userId, offset: (page - 1) * PAGE_SIZE });
   if (status === 403) return ADMIN_ONLY;
   if (!Array.isArray(result?.sites)) return { text: "予算を確認できませんでした。少し待ってから送り直してください。" };
-  const { sites, total, overCount, unknownCount, skipped, daysWithoutRate, peopleWithoutReport } = result;
+  const { sites, total, overCount, unknownCount, skipped, daysWithoutRate, peopleWithoutReport, heldExpenses } = result;
   if (!sites.length) return { text: page > 1 ? "このページに予算はありません。" : `登録済みの予算はありません。\n\n${HELP}` };
   const lines = sites.map((site) => {
     const left = site.budgetYen - site.usedYen;
@@ -99,6 +99,7 @@ async function listBudgets(page, userId) {
   const skippedText = [["予算", skipped.budgets], ["経費", skipped.expenses], ["日報", skipped.reports]]
     .filter(([, count]) => count).map(([name, count]) => `${name}${count}件`).join("、");
   const warnings = [
+    ...(heldExpenses?.count ? [`・IDの重複か金額の不一致で保留にし、使った額に入れていない経費:${heldExpenses.count}件 ${yen(heldExpenses.yen)}。シートを直すと入ります`] : []),
     ...(daysWithoutRate ? [`・単価が空欄の人:${daysWithoutRate}日分が人件費に入っていません`] : []),
     ...(peopleWithoutReport ? [`・日報の人数に書かれ、本人の日報がない人:延べ${peopleWithoutReport}人が人件費に入っていません`] : []),
     ...(skippedText ? [`・日付や数字を読めず、入っていないもの:${skippedText}`] : [])

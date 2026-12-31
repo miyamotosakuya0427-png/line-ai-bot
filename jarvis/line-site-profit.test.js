@@ -9,8 +9,8 @@ const bot = require("../line-site-profit");
 
 const NOW = Date.parse("2026-12-31T03:00:00Z");
 let number = 0;
-const sale = (date, site, net, id = "") => ["SA", date, id, site, "", "工事", net, 0, net, "", "", ""];
-const expense = (date, site, net, category = "材料費") => ["EX", date, "", site, category, "品", "", net, 0, net, "", "", "", ""];
+const sale = (date, site, net, id = "") => ["SA-" + ++number, date, id, site, "", "工事", net, 0, net, "", "", ""];
+const expense = (date, site, net, category = "材料費") => ["EX-" + ++number, date, "", site, category, "品", "", net, 0, net, "", "", "", ""];
 const report = (date, employee, site, start, end, workers = 1) =>
   ["DR-" + ++number, "", date, employee, "氏名", site, "作業", start, end, 0, workers, "", "", ""];
 const employee = (id, rate) => [id, "氏名" + id, "", "", "", rate, "", "", "", "有効", ""];
@@ -78,7 +78,23 @@ test("only administrators can see it", async (t) => {
 });
 
 test("artificial turf and sunlight work are not taken for labour cost", async (t) => {
-  const row = (item) => ["EX", "2026-12-01", "", "A邸", "材料費", item, "", 100, 0, 100, "", "", "", ""];
+  const row = (item) => ["EX-" + item, "2026-12-01", "", "A邸", "材料費", item, "", 100, 0, 100, "", "", "", ""];
   const ask = await start(t, { expenses: [row("人工芝"), row("日当たり改善の窓")] });
   assert.doesNotMatch(await ask(ADMIN), /二重の可能性/);
+});
+
+test("entries with a repeated ID or a wrong amount are left out, in the month of each row, and shown", async (t) => {
+  const twice = sale("2026-12-01", "A邸", 5000);
+  const wrong = expense("2026-12-02", "A邸", 300);
+  wrong[9] = 999;
+  const noTax = expense("2026-12-03", "A邸", 40);
+  noTax[8] = "";
+  noTax[9] = 44;
+  const ask = await start(t, {
+    sales: [sale("2026-12-01", "A邸", 1000), twice, [twice[0], "2026-11-30", ...twice.slice(2)]], expenses: [wrong, noTax, expense("2026-12-04", "A邸", 60)]
+  });
+  const text = await ask(ADMIN);
+  assert.match(text, /差引:900円\n売上1,000円 − 経費100円/);
+  assert.match(text, /保留にし、入れていないもの:売上1件 5,000円、経費1件 300円。/);
+  assert.match(await ask(ADMIN, "先月の収支"), /差引:0円[\s\S]*入れていないもの:売上1件 5,000円。/);
 });
