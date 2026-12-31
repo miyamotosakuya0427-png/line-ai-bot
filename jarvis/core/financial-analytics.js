@@ -51,6 +51,7 @@ function summarizeFinancialRecords(records) {
     // The latest 12 months, newest first.
     byMonth: [...groups.values()].filter(x=>x.type==="month").sort((a,b)=>b.name.localeCompare(a.name)).slice(0,12).map(x=>({...x,profitYen:x.revenueYen-x.expenseYen})),
     byProject: sorted("project"),
+    projectCount: [...groups.values()].filter(x=>x.type==="project").length,
     byCategory: sorted("category"),
     accountingNote: "登録された売上・経費レコードの単純集計です。請求額・入金額・未収金、税区分、原価配賦、未登録費用を補正した会計利益ではありません。"
   };
