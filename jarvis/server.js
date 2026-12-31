@@ -511,7 +511,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (url.pathname==="/v1/line/employees") {
           const listed=await callSheets("listSheets");
           if (!Array.isArray(listed.sheets)||!listed.sheets.includes("01 従業員")) return json(res,503,{ok:false,error:"Employee sheet is unavailable"});
-          const result=await callSheets("readRows",{sheetName:"01 従業員",startRow:1,numRows:100});
+          const result=await readSheet("01 従業員");
           const employees=(Array.isArray(result.rows)?result.rows.slice(1):[])
             .filter(row=>Array.isArray(row)&&String(row[0]||"").trim()&&String(row[1]||"").trim()&&String(row[9]||"有効").trim()!=="無効")
             .map(row=>({employeeId:String(row[0]).trim(),name:String(row[1]).trim()}));
@@ -521,11 +521,11 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!employeeId || employeeId.length>20) return json(res,400,{ok:false,error:"Invalid employee ID"});
         const listed=await callSheets("listSheets");
         if (!Array.isArray(listed.sheets)||!listed.sheets.includes("01 従業員")||!listed.sheets.includes("13 LINE連携")) return json(res,503,{ok:false,error:"Required sheets are unavailable"});
-        const employees=await callSheets("readRows",{sheetName:"01 従業員",startRow:1,numRows:100});
+        const employees=await readSheet("01 従業員");
         const employeeRows=Array.isArray(employees.rows)?employees.rows:[];
         const employee=employeeRows.slice(1).find(row=>Array.isArray(row)&&String(row[0]||"").trim()===employeeId);
         if (!employee) return json(res,404,{ok:false,error:"Employee ID not found"});
-        const links=await callSheets("readRows",{sheetName:"13 LINE連携",startRow:1,numRows:100});
+        const links=await readSheet("13 LINE連携");
         const linkRows=Array.isArray(links.rows)?links.rows:[];
         const byLine=linkRows.slice(1).find(row=>Array.isArray(row)&&String(row[1]||"").trim()===identity.lineUserId);
         if (byLine) {
@@ -587,7 +587,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         const identity=await verifyLineIdToken(d.idToken,lineLoginChannelId,fetchImpl);
         const listed=await callSheets("listSheets");
         if (!Array.isArray(listed.sheets)||!listed.sheets.includes("13 LINE連携")) return json(res,503,{ok:false,error:"LINE link sheet is unavailable"});
-        const read=await callSheets("readRows",{sheetName:"13 LINE連携",startRow:1,numRows:100});
+        const read=await readSheet("13 LINE連携");
         const rows=Array.isArray(read.rows)?read.rows:[];
         const isAdmin=rows.slice(1).some(row=>Array.isArray(row)&&String(row[1]||"").trim()===identity.lineUserId&&String(row[6]||"").trim()==="管理者"&&String(row[7]||"").trim()==="有効");
         if (!isAdmin) return json(res,403,{ok:false,error:"管理者権限が必要です"});

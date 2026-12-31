@@ -3,6 +3,7 @@
 // already verified the LINE user ID; the employee comes from the link sheet.
 const { parseDate } = require("./financial-sheet-reader");
 const { requireLink } = require("./line-finance-entry");
+const { readAllRows } = require("./sheet-rows");
 
 const LINK_SHEET = "13 LINE連携";
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -34,8 +35,7 @@ function parseReport(input) {
 }
 
 async function findEmployee(lineUserId, callSheets) {
-  const linked = await callSheets("readRows", { sheetName: LINK_SHEET, startRow: 1, numRows: 100 });
-  const rows = Array.isArray(linked.rows) ? linked.rows : [];
+  const rows = await readAllRows((range) => callSheets("readRows", range), LINK_SHEET);
   const header = rows[0] || [];
   const [line, employee, status] = ["LINEユーザーID", "従業員ID", "状態"].map((name) => header.indexOf(name));
   if ([line, employee, status].some((index) => index < 0)) throw fail(503, "LINE連携シートの見出しを確認してください");
