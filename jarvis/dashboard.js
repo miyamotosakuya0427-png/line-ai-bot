@@ -17,7 +17,7 @@ function dashboardPage() {
 let apiToken="",ownerToken="";
 const OWNER_NOTE="代表者トークンを入力して接続すると表示されます。";
 // These routes accept only the owner token; everything else uses the API token.
-function needsOwner(path){return path.startsWith("/v1/company/monthly?")||path.startsWith("/v1/approvals")||path==="/v1/content/approvals"||(path.startsWith("/v1/content/videos/")&&path.endsWith("/review"))}
+function needsOwner(path){return path.startsWith("/v1/company/monthly")||path.startsWith("/v1/approvals")||path==="/v1/content/approvals"||(path.startsWith("/v1/content/videos/")&&path.endsWith("/review"))}
 const $=id=>document.getElementById(id);
 async function api(path,options={}){const response=await fetch(path,{...options,headers:{Authorization:"Bearer "+(needsOwner(path)?ownerToken:apiToken),...(options.headers||{})}});let data={};try{data=await response.json()}catch{}if(!response.ok)throw new Error(data.error||"通信エラー ("+response.status+")");return data}
 function statusLabel(status){return ({queued:"待機中",running:"処理中",succeeded:"完了",failed:"失敗",cancelled:"キャンセル"})[status]||status}
@@ -59,13 +59,44 @@ function renderAttendance(box,attendance){
  if(attendance.skipped)addLine(box,"p","⚠ 日付や時刻などを読めず、入っていない日報："+attendance.skipped+"件","status");
  addLine(box,"p","日報からの集計です。給与計算の確定した数字ではありません。","muted");
 }
+const rateText=rate=>rate===null?"税率不明":rate+"%";
+function renderAccounting(box,accounting){
+ addLine(box,"h3","経理・税務のチェック");
+ if(!accounting){addLine(box,"p","シートを読めないため、チェックできません。","status");return}
+ addLine(box,"p","⚠ "+accounting.note,"status");
+ const taxLines=(name,lines)=>lines.map(line=>name+" "+rateText(line.rate)+"："+line.count+"件 税抜"+yen(line.netYen)+" 消費税"+yen(line.taxYen));
+ addCard(box,"消費税の内訳",[...taxLines("売上",accounting.salesTax),...taxLines("経費",accounting.expenseTax),"売上の消費税 − 経費の消費税 = "+yen(accounting.taxDifferenceYen)+"（納税額ではありません。課税方式や仕入先のインボイスの有無で変わります）"]);
+ if(accounting.accounts.length)addCard(box,"経費の勘定科目（候補・税抜）",accounting.accounts.map(account=>account.name+" "+yen(account.netYen)));
+ const counts=Object.entries(accounting.issueCounts).map(item=>item[0]+" "+item[1]+"件");
+ addCard(box,"確認が必要なもの："+accounting.issueCount+"件",counts.length?counts:["見つかりませんでした"]);
+ if(accounting.issueCount){
+  const details=document.createElement("details");addLine(details,"summary","詳しく見る");
+  for(const issue of accounting.issues)addCard(details,issue.kind+"　"+issue.date,[issue.detail,issue.sheet+" "+issue.id]);
+  if(accounting.issueCount>accounting.issues.length)addLine(details,"p","ほか"+(accounting.issueCount-accounting.issues.length)+"件は、月次レポートのファイルに入っています。","muted");
+  box.appendChild(details);
+ }
+ if(!accounting.paymentsRead)addLine(box,"p","「10 入金」シートがないため、入金は入っていません。","muted");
+}
+function addDownload(box,label,type,month){
+ const button=addLine(box,"button",label);button.type="button";
+ button.addEventListener("click",async()=>{
+  const current=monthlyRequest;button.disabled=true;
+  try{
+   const response=await fetch("/v1/company/monthly/file?type="+type+"&month="+month,{headers:{Authorization:"Bearer "+ownerToken}});
+   if(!response.ok)throw new Error((await response.json().catch(()=>({}))).error||"通信エラー ("+response.status+")");
+   const blob=await response.blob();if(current!==monthlyRequest)return;
+   const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="one-"+type+"-"+month+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+  }catch(error){if(current===monthlyRequest)$("monthly-status").textContent="保存できませんでした："+error.message}
+  finally{button.disabled=false}
+ });
+}
 $("monthly-form").addEventListener("submit",async event=>{
  event.preventDefault();const current=++monthlyRequest;const month=$("monthly-month").value;
  $("monthly-submit").disabled=true;$("monthly-result").replaceChildren();$("monthly-status").textContent="集計しています…";
  try{
   const data=await api("/v1/company/monthly?month="+encodeURIComponent(month));
   if(current!==monthlyRequest)return;
-  $("monthly-status").textContent=data.month.replace("-","年")+"月の集計";renderProfit($("monthly-result"),data.profit);renderAttendance($("monthly-result"),data.attendance);
+  $("monthly-status").textContent=data.month.replace("-","年")+"月の集計";renderProfit($("monthly-result"),data.profit);renderAttendance($("monthly-result"),data.attendance);renderAccounting($("monthly-result"),data.accounting);addLine($("monthly-result"),"h3","ファイルで保存（CSV）");addDownload($("monthly-result"),"月次レポートを保存","report",data.month);addDownload($("monthly-result"),"仕訳データを保存（税理士・会計ソフト用）","journal",data.month);
  }catch(error){if(current===monthlyRequest)$("monthly-status").textContent="集計できませんでした："+error.message}
  finally{if(current===monthlyRequest)$("monthly-submit").disabled=false}
 });

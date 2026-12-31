@@ -15,7 +15,7 @@ const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialS
 const { readAllRows } = require("./core/sheet-rows");
 const { readMonthlyAttendance, listMissingReports } = require("./core/attendance");
 const { readSiteProfit } = require("./core/site-profit");
-const { readMonthlyReview } = require("./core/monthly-review");
+const { readMonthlyReview, readMonthlyFile } = require("./core/monthly-review");
 const { saveBudget, listBudgets } = require("./core/site-budget");
 const { saveInvoice, listUnpaidInvoices, savePayment } = require("./core/receivables-entry");
 const { saveReport, listReports, changeReport } = require("./core/daily-report-entry");
@@ -620,10 +620,16 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,200,{ok:true,linkId:result.linkId,status:result.status});
       }
       // Labour cost can reveal a person's pay, so the general API token is not enough.
-      if (url.pathname==="/v1/company/monthly") {
+      if (url.pathname==="/v1/company/monthly" || url.pathname==="/v1/company/monthly/file") {
         if (req.method!=="GET") return json(res,405,{ok:false,error:"Method Not Allowed"},{Allow:"GET"});
         if (!isAuthorized(req,ownerToken)) return json(res,ownerToken?401:503,{ok:false,error:ownerToken?"Owner authentication required":"Owner authentication is not configured"},ownerToken?{"WWW-Authenticate":"Bearer"}:{});
-        try { return json(res,200,await readMonthlyReview({month:url.searchParams.get("month"),callSheets})); }
+        try {
+          const month=url.searchParams.get("month");
+          if (url.pathname==="/v1/company/monthly") return json(res,200,await readMonthlyReview({month,callSheets,now}));
+          const file=await readMonthlyFile({type:url.searchParams.get("type"),month,callSheets,now});
+          res.writeHead(200,{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":`attachment; filename="${file.name}"`,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});
+          return res.end(file.csv);
+        }
         catch(error) { return json(res,error.statusCode||503,{ok:false,error:error.statusCode?error.message:"Company data is temporarily unavailable"}); }
       }
       const ownerApprovalRoute=url.pathname==="/v1/approvals" || /^\/v1\/approvals\/[0-9a-f-]{36}\/decision$/.test(url.pathname);
