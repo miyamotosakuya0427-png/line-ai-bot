@@ -95,6 +95,7 @@ test("rows with a repeated ID or a wrong amount are held out of the estimate, an
   const app = await start(t, [row("S1", "ア", 1000, 100, 1100), row("S1", "イ", 2000, 200, 2200), row("S2", "ウ", 3000, 300, 9999), row("S3", "エ", 4000, "", 4400)]);
   await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
   const { text } = await app.say(ADMIN, "消費税の試算");
+  assert.match(text, /保留の3件を除いた、途中の金額/);
   assert.match(text, /売上の消費税:400円/, "only the row without a written tax is counted");
   assert.match(text, /同じIDが2回以上ある行:2件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*入れていない消費税:売上600円\(3件\)、経費0円\(0件\)[\s\S]*要確認の分:売上400円、経費0円/);
 });

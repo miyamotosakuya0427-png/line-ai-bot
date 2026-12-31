@@ -148,7 +148,7 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     if(!isSoundInvoice({amountYen,receivedYen,outstandingYen},idCount.get(invoiceId))){heldIds.add(invoiceId);heldInvoiceCount++;continue;}
     invoices.push({invoiceId,dueDate,project:String(cell(row,invoiceMap,"現場ID")).trim()||"現場ID未設定",amountYen,receivedYen,outstandingYen});
   }
-  let paymentTotalYen=0, orphanPaymentCount=0, duplicatePaymentIdCount=0;
+  let paymentTotalYen=0, orphanPaymentCount=0, duplicatePaymentIdCount=0, blankPaymentIdCount=0;
   const paymentIds=new Set();
   for(const row of paymentRows.slice(1)){
     if(!row.some(value=>String(value??"").trim()))continue;
@@ -157,6 +157,7 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     const amountYen=parseYen(cell(row,paymentMap,"入金額"));
     if(!date||!invoiceId||amountYen===null)throw new Error("入金シートに不正データがあります");
     const paymentId=String(cell(row,paymentMap,"入金ID")).trim();
+    if(!paymentId)blankPaymentIdCount++;
     if(paymentId&&paymentIds.has(paymentId))duplicatePaymentIdCount++;
     paymentIds.add(paymentId);
     if(!idCount.has(invoiceId))orphanPaymentCount++;
@@ -178,10 +179,10 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     paymentReconciliationDifferenceYen:paymentTotalYen-invoiceReceivedYen,
     overdueInvoiceCount:overdue.length,overdueYen:overdue.reduce((sum,row)=>sum+row.outstandingYen,0),
     byProject:[...byProject.values()].sort((a,b)=>b.outstandingYen-a.outstandingYen).slice(0,10),
-    heldInvoiceCount,orphanPaymentCount,duplicatePaymentIdCount,
+    heldInvoiceCount,orphanPaymentCount,duplicatePaymentIdCount,blankPaymentIdCount,
     asOfDate,sourceSheets:[INVOICE_SHEET,PAYMENT_SHEET],
     note:"請求シートの入金済額・未入金額を請求残高の基準として集計。入金タブの合計との差額は照合用であり、自動補正しません。"+(heldInvoiceCount?`請求IDの重複か残高の不一致がある${heldInvoiceCount}件は、合計に入れていません。`:"")+
-      (duplicatePaymentIdCount?`同じ入金IDの行が${duplicatePaymentIdCount}件重なっています。`:"")+(orphanPaymentCount?`請求が見つからない入金が${orphanPaymentCount}件あります。`:"")
+      (duplicatePaymentIdCount?`同じ入金IDの行が${duplicatePaymentIdCount}件重なっています。`:"")+(blankPaymentIdCount?`入金IDが空欄の行が${blankPaymentIdCount}件あり、重複を確かめられません。`:"")+(orphanPaymentCount?`請求が見つからない入金が${orphanPaymentCount}件あります。`:"")
   };
 }
 

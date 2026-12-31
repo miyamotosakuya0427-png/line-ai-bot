@@ -139,7 +139,8 @@ async function estimateConsumptionTax({ input, callSheets, now = () => new Date(
   return {
     ok: true, settings, start, end, to,
     salesTaxYen: sum(summary.salesTax, "taxYen"), expenseTaxYen: sum(summary.expenseTax, "taxYen"),
-    overFullCreditLimit: sum(taxable, "netYen") > FULL_CREDIT_LIMIT_YEN,
+    // Sales that are held back may still count, so the warning includes them.
+    overFullCreditLimit: sum(taxable, "netYen") + summary.held.salesNetYen > FULL_CREDIT_LIMIT_YEN,
     zeroRateSalesCount: summary.salesTax.find((line) => line.rate === 0)?.count || 0,
     unreadableCount: summary.issueCounts["読めない行"] || 0, unknownRateCount: summary.issueCounts["税率が不明"] || 0,
     duplicateCount: summary.issueCounts["重複の可能性"] || 0, duplicateIdCount: summary.issueCounts["IDの重複"] || 0,

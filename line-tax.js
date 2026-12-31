@@ -149,6 +149,7 @@ async function showEstimate(previous, userId) {
     text: [
       `${previous ? "前期" : "今期"}の消費税の試算(本則課税)`, `期間:${start}〜${to}${to < end ? `(決算日${end}までの途中)` : ""}`, "",
       `売上の消費税:${yen(salesTaxYen)}`, `経費の消費税:${yen(expenseTaxYen)}`, "",
+      ...(held.salesCount || held.expenseCount ? [`⚠ 保留の${held.salesCount + held.expenseCount}件を除いた、途中の金額です。`, ""] : []),
       "差し引きの目安", `・経費のインボイスが全部ある場合:${yen(lowest)}`, `・1件もない場合:最大${yen(salesTaxYen)}`,
       ...(lowest < 0 ? ["マイナスは、還付になる可能性がある金額です。"] : []),
       ...(warnings.length ? ["", "⚠ 確認してください", ...warnings] : []),

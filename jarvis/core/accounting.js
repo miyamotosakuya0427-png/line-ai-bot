@@ -45,7 +45,7 @@ function readEntries({ month, to, salesRows, expenseRows, paymentRows }) {
     idCount.set(idKey(entry), (idCount.get(idKey(entry)) || 0) + 1);
     // A row without a readable date could belong to any month.
     if (entry.date && !inPeriod(entry.date, month, to)) return [];
-    const readable = entry.date && [entry.gross, entry.net ?? 0, entry.tax ?? 0].every((value) => value !== null);
+    const readable = entry.date && [entry.gross, entry.net, entry.tax].every((value) => value !== null);
     if (!readable) unreadable.push({ kind: "読めない行", sheet: sheetName, id: entry.id, date: entry.date || "", detail: "日付か金額を読めません" });
     return readable ? [entry] : [];
   });
@@ -81,6 +81,7 @@ function findIssues({ sales, expenses, payments, unreadable, idCount }, today) {
   for (const entry of [...sales, ...expenses, ...payments]) {
     const key = JSON.stringify([entry.sheet, entry.date, entry.gross, entry.partner, entry.item, entry.site]);
     if (entry.id && idCount.get(idKey(entry)) > 1) addReview("IDの重複", entry, "同じIDの行がほかにあります");
+    if (!entry.id) add("IDなし", entry, "IDの重複を確かめられません");
     if (seen.has(key)) addReview("重複の可能性", entry, `${seen.get(key)}と日付・金額・内容が同じです`);
     else seen.set(key, entry.id || "別の行");
     if (entry.date > today) add("未来の日付", entry, "");
@@ -116,13 +117,14 @@ function buildAccounting({ month, to = month, today, salesRows, expenseRows, pay
   const accounts = new Map();
   for (const { account, net } of entries.expenses) accounts.set(account, (accounts.get(account) || 0) + net);
   const review = (list) => list.filter((entry) => entry.review);
-  const total = (list) => list.reduce((sum, entry) => sum + entry.tax, 0);
+  const total = (list, key = "tax") => list.reduce((sum, entry) => sum + entry[key], 0);
   return {
     entries, held, allIssues: issues,
     summary: {
       salesTax: summarizeTax(entries.sales), expenseTax: summarizeTax(entries.expenses),
       taxDifferenceYen: total(entries.sales) - total(entries.expenses),
       held: {
+        salesNetYen: total(held.sales, "net"),
         salesCount: held.sales.length, salesTaxYen: total(held.sales), expenseCount: held.expenses.length, expenseTaxYen: total(held.expenses),
         paymentCount: held.payments.length
       },
@@ -162,7 +164,7 @@ function buildJournalCsv({ entries, held }) {
   const heldRows = toRows(held);
   return toCsv([
     ["取引日", "借方科目(候補)", "貸方科目(候補)", "金額(税込)", "うち消費税", "税率", "摘要", "元のシート", "元のID", "要確認"], ...toRows(entries), [], [NOTE],
-    ["科目は文字から推定した候補です。人件費(給与)、減価償却、未払いの費用は入っていません。"],
+    ["科目は文字から推定した候補です。人件費(給与)、減価償却、未払いの費用は入っていません。入金は請求と照合していません。"],
     ...(heldRows.length ? [[], [`保留:次の${heldRows.length}件は、IDの重複か金額の不一致があるため、上の仕訳に入れていません。元のシートを直してください。`], ...heldRows] : [])
   ]);
 }

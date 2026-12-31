@@ -31,6 +31,8 @@ function makeSheet(rows) {
     if (/^\d{1,2}:\d{2}:00$/.test(value)) return new Date("1899-12-30T" + value.padStart(8, "0") + "+09:00");
     return value;
   };
+  // A cell with a function works like a formula: it is calculated each time it is read.
+  const calc = (value) => typeof value === "function" ? value() : value;
   let maxRows = Math.max(1000, rows.length);
   return {
     rows,
@@ -40,7 +42,7 @@ function makeSheet(rows) {
     getLastColumn: () => Math.max(...rows.map((row) => row.length)),
     getDataRange: () => ({
       getValues: () => rows.map((row) => row.map(read)),
-      getDisplayValues: () => rows.map((row) => row.map((value) => String(value ?? "")))
+      getDisplayValues: () => rows.map((row) => row.map((value) => String(calc(value) ?? "")))
     }),
     getMaxRows: () => maxRows,
     insertRowsAfter: (row, count) => { maxRows += count; },
@@ -51,7 +53,7 @@ function makeSheet(rows) {
       if (row + height - 1 > maxRows) throw new Error("The coordinates of the range are outside the dimensions of the sheet.");
       return {
         getDisplayValues: () => Array.from({ length: height }, (_, r) =>
-          Array.from({ length: width }, (_, c) => String(rows[row - 1 + r]?.[column - 1 + c] ?? ""))),
+          Array.from({ length: width }, (_, c) => String(calc(rows[row - 1 + r]?.[column - 1 + c]) ?? ""))),
         getFormulas: () => Array.from({ length: height }, (_, r) =>
           Array.from({ length: width }, (_, c) => this.formulas[`${row + r},${column + c}`] || "")),
         setValue: (value) => { rows[row - 1][column - 1] = store(value); },
@@ -92,7 +94,7 @@ async function startFlow(t, bot, extraSheets = {}) {
     Logger: { log() {} },
     Utilities: { formatDate: (date, timeZone, format) => format === "HH:mm"
       ? date.toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) : new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date) },
-    SpreadsheetApp: { openById: () => ss },
+    SpreadsheetApp: { openById: () => ss, flush() {} },
     ContentService: { MimeType: {}, createTextOutput: (content) => ({ content, setMimeType() { return this; } }) }
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), script);
