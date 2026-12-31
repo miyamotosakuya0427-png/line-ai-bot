@@ -3,6 +3,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
+const { wakeJarvis, wakeIfIdle } = require("./jarvis-client");
 const chatForms = [
   require("./line-check"), require("./line-guide"), require("./line-summary"), require("./line-attendance"),
   require("./line-site-profit"), require("./line-receivables"), require("./line-budget"), require("./line-tax"),
@@ -213,6 +214,7 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, unregisteredMessage(event.source));
       return;
     }
+    wakeIfIdle();
     // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
     const form = chatForms.find((item) => item.handles(message, event.source));
     if (form) {
@@ -337,7 +339,7 @@ if (require.main === module) {
   server.keepAliveTimeout = 5_000;
   server.listen(PORT, "0.0.0.0", () => {
     console.info("LINE AI Bot running on port " + PORT);
-    void require("./jarvis-client").wakeJarvis();
+    void wakeJarvis();
   });
   // Finish replies already in progress before a deploy or restart stops the process.
   const shutdown = () => server.close(async () => {

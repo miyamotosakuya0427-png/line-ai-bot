@@ -3,6 +3,9 @@
 const { errorName } = require("./safe-log");
 
 const TIMEOUT_MS = 40_000;
+// The free server sleeps after 15 minutes without a request.
+const IDLE_MS = 10 * 60 * 1000;
+let lastContact = 0;
 
 function isConfigured() {
   return Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
@@ -23,6 +26,7 @@ async function callJarvis(path, body) {
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
     status = response.status;
+    lastContact = Date.now();
     if (response.ok) return { status, result: await response.json() };
   } catch (error) {
     console.error("JARVIS request failed", { path, name: errorName(error) });
@@ -35,11 +39,18 @@ async function callJarvis(path, body) {
 // started together with the bot. Nothing depends on the result.
 async function wakeJarvis() {
   if (!isConfigured()) return;
+  lastContact = Date.now();
   try {
     await fetch(new URL("/health", process.env.JARVIS_BASE_URL), { signal: AbortSignal.timeout(90_000) });
   } catch (error) {
+    lastContact = 0;
     console.error("JARVIS did not wake up", { name: errorName(error) });
   }
 }
 
-module.exports = { callJarvis, wakeJarvis, isConfigured };
+// Called for every message, so that JARVIS is awake by the time an entry is confirmed.
+function wakeIfIdle() {
+  if (Date.now() - lastContact >= IDLE_MS) void wakeJarvis();
+}
+
+module.exports = { callJarvis, wakeJarvis, wakeIfIdle, isConfigured };
