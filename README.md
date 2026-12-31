@@ -18,13 +18,15 @@
 | `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
 | `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報・経費・売上を登録できる |
 
-## LINEでの日報登録
+## LINEでの日報の登録・訂正・取消
 
 1. 32文字以上のランダムな英数字を作り、LINE BotとJARVISの両方に `JARVIS_LINE_BOT_TOKEN` として設定する。
 2. LINE Botに、JARVISのURLを `JARVIS_BASE_URL` として設定する。
 3. 従業員は、JARVISの `/line-link` でLINE連携を申請し、管理者の承認を受ける。
 
 LINEログインとMessaging APIのチャネルは、同じプロバイダーに置く必要があります。別のプロバイダーだとユーザーIDが一致せず、登録できません。
+
+登録した日報は、「日報一覧」から本人が訂正・取消できます(最近の5件)。変更前の内容は「16 日報変更履歴」シートに残ります。訂正・取消には、`apps-script/Code.gs` の最新版をApps Scriptに反映してください。
 
 ## LINEでの経費・売上登録
 

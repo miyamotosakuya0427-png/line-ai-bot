@@ -12,6 +12,7 @@ const { commandCenterDashboardPage } = require("./command-center-dashboard");
 const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, buildCompanyOverview, filterDailyReports } = require("./core/company-reader");
 const { buildDailyReportAnalytics } = require("./core/company-analytics");
 const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialSheets, readReceivablesSheets } = require("./core/financial-sheet-reader");
+const { saveReport, listOwnReports, changeOwnReport } = require("./core/daily-report-entry");
 const { saveLineFinanceEntry, listLineExpenseRequests, reviewLineExpenseRequest } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
 const { SUBSIDY_SOURCES, PRIORITY_TOPICS, REPORT_FIELDS } = require("./core/subsidy-monitor");
@@ -129,40 +130,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
     return result;
   }
 
-  // 13 LINE連携で有効な本人の従業員IDを照合してから保存する。同じreportIdの再送は二重登録されない。
   async function saveDailyReport(res,d,lineUserId,reportId) {
-    const workDate=typeof d.workDate==="string"?d.workDate.trim():"";
-    const siteName=typeof d.siteName==="string"?d.siteName.trim():"";
-    const workDetails=typeof d.workDetails==="string"?d.workDetails.trim():"";
-    const startTime=typeof d.startTime==="string"?d.startTime.trim():"";
-    const endTime=typeof d.endTime==="string"?d.endTime.trim():"";
-    const breakMinutes=Number(d.breakMinutes);
-    const workerCount=Number(d.workerCount);
-    const equipment=typeof d.equipment==="string"?d.equipment.trim():"";
-    const materials=typeof d.materials==="string"?d.materials.trim():"";
-    const notes=typeof d.notes==="string"?d.notes.trim():"";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(workDate)||Number.isNaN(Date.parse(workDate))||new Date(workDate+"T00:00:00Z").toISOString().slice(0,10)!==workDate||
-        !siteName||siteName.length>100||!workDetails||workDetails.length>2000||
-        !/^([01]\d|2[0-3]):[0-5]\d$/.test(startTime)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(endTime)||
-        !Number.isInteger(breakMinutes)||breakMinutes<0||breakMinutes>600||
-        !Number.isInteger(workerCount)||workerCount<1||workerCount>100||
-        equipment.length>300||materials.length>500||notes.length>1000) {
-      return json(res,400,{ok:false,error:"入力内容を確認してください"});
-    }
-    const linked=await callSheets("readRows",{sheetName:"13 LINE連携",startRow:1,numRows:100});
-    const rows=Array.isArray(linked.rows)?linked.rows:[];
-    const header=rows[0]||[];
-    const lineCol=header.indexOf("LINEユーザーID"),employeeCol=header.indexOf("従業員ID"),nameCol=4,statusCol=header.indexOf("状態");
-    if ([lineCol,employeeCol,nameCol,statusCol].some(i=>i<0)) return json(res,503,{ok:false,error:"LINE連携シートの見出しを確認してください"});
-    const ownLink=rows.slice(1).find(row=>Array.isArray(row)&&String(row[lineCol]||"").trim()===lineUserId&&String(row[statusCol]||"").trim()==="有効");
-    if (!ownLink) return json(res,403,{ok:false,error:"有効な従業員LINE連携が必要です。管理者に確認してください。"});
-    const employeeId=String(ownLink[employeeCol]||"").trim(),employeeName=String(ownLink[nameCol]||"").trim();
-    if (!employeeId||!employeeName) return json(res,403,{ok:false,error:"従業員情報を確認できません。管理者に確認してください。"});
-    const saved=await callSheets("appendDailyReport",{report:{
-      reportId,recordedAt:new Date().toISOString(),workDate,employeeId,employeeName,siteName,workDetails,
-      startTime,endTime,breakMinutes,workerCount,equipment,materials,notes
-    }});
-    return json(res,201,{ok:true,reportId,employeeName,workDate,saved:saved.saved===true});
+    return json(res,201,await saveReport({input:d,lineUserId,reportId,callSheets,now}));
   }
 
   let lastPublicSheetsCheck = 0;
@@ -564,6 +533,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         const d=await readJson(req);
         if (!/^U[0-9a-f]{32}$/i.test(d.lineUserId||"")||!/^DR-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.reportId||"")) return json(res,400,{ok:false,error:"Invalid LINE Bot request"});
         return await saveDailyReport(res,d,d.lineUserId,d.reportId);
+      }
+      // LINE Botからの日報の一覧・訂正・取消: 本人の日報だけが対象。
+      if (req.method==="POST" && (url.pathname==="/v1/line-bot/daily-reports" || url.pathname==="/v1/line-bot/daily-reports/change")) {
+        if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
+        if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
+        const input=await readJson(req);
+        return json(res,200,await (url.pathname.endsWith("/change")?changeOwnReport:listOwnReports)({input,callSheets}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
       if (req.method==="POST" && ["/v1/line-bot/finance","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review"].includes(url.pathname)) {

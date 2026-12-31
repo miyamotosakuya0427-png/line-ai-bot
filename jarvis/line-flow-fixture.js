@@ -1,0 +1,95 @@
+"use strict";
+// Test support: runs a LINE bot module against the real JARVIS server and the
+// real Apps Script code, over in-memory sheets.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { createServer } = require("./server");
+
+const TOKEN = "line-bot-token-".padEnd(40, "x");
+const id = (letter) => "U" + letter.repeat(32);
+const [ADMIN, STAFF, OTHER, UNLINKED] = ["a", "b", "c", "d"].map(id);
+
+function makeSheet(rows) {
+  // Like Sheets, a leading apostrophe marks text and is not part of the value.
+  const store = (value) => typeof value === "string" ? value.replace(/^'/, "") : value;
+  return {
+    rows,
+    writes: [],
+    getLastRow: () => rows.length,
+    getLastColumn: () => Math.max(...rows.map((row) => row.length)),
+    getDataRange: () => ({ getValues: () => rows.map((row) => [...row]) }),
+    deleteRow: (row) => { rows.splice(row - 1, 1); },
+    getRange(row, column, height = 1, width = 1) {
+      return {
+        getDisplayValues: () => Array.from({ length: height }, (_, r) =>
+          Array.from({ length: width }, (_, c) => String(rows[row - 1 + r]?.[column - 1 + c] ?? ""))),
+        setValue: (value) => { rows[row - 1][column - 1] = store(value); },
+        setValues: (values) => {
+          this.writes.push(values);
+          values.forEach((cells, r) => {
+            rows[row - 1 + r] ??= [];
+            cells.forEach((value, c) => { rows[row - 1 + r][column - 1 + c] = store(value); });
+          });
+        }
+      };
+    }
+  };
+}
+
+async function startFlow(t, bot, extraSheets = {}) {
+  const sheets = {
+    "13 LINE連携": makeSheet([
+      ["連携ID", "LINEユーザーID", "LINE表示名", "従業員ID", "氏名", "", "権限", "状態"],
+      ["L1", ADMIN, "", "EMP900", "管理者A", "", "管理者", "有効"],
+      ["L2", STAFF, "", "EMP901", "社員B", "", "一般", "有効"],
+      ["L3", OTHER, "", "EMP902", "社員C", "", "一般", "有効"]
+    ]),
+    ...Object.fromEntries(Object.entries(extraSheets).map(([name, rows]) => [name, makeSheet(rows)]))
+  };
+  const ss = {
+    getSheetByName: (name) => sheets[name] || null,
+    insertSheet: (name) => (sheets[name] = makeSheet([]))
+  };
+  const script = {
+    console,
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    PropertiesService: { getScriptProperties: () => ({
+      getProperty: (name) => ({ JARVIS_SHEETS_TOKEN: "s".repeat(64), SPREADSHEET_ID: "sheet" })[name] || null
+    }) },
+    SpreadsheetApp: { openById: () => ss },
+    ContentService: { MimeType: {}, createTextOutput: (content) => ({ content, setMimeType() { return this; } }) }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), script);
+  let failNext = false;
+  const server = createServer({
+    token: "t".repeat(40), lineBotToken: TOKEN,
+    sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "s".repeat(64),
+    fetchImpl: async (url, options) => {
+      const { content } = script.doPost({ postData: { contents: options.body } });
+      if (failNext && !options.body.includes('"readRows"')) {
+        failNext = false;
+        return new Response("", { status: 500 });
+      }
+      return new Response(content);
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  process.env.JARVIS_BASE_URL = "http://127.0.0.1:" + server.address().port;
+  process.env.JARVIS_LINE_BOT_TOKEN = TOKEN;
+  t.mock.method(console, "error", () => {});
+  t.after(async () => {
+    delete process.env.JARVIS_BASE_URL;
+    delete process.env.JARVIS_LINE_BOT_TOKEN;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const say = async (user, message) => {
+    assert.equal(bot.handles(message, { type: "user", userId: user }), true, message);
+    return bot.handleCommand(message, user);
+  };
+  return { sheets, say, loseNextResponse: () => { failNext = true; } };
+}
+
+module.exports = { startFlow, ADMIN, STAFF, OTHER, UNLINKED };
