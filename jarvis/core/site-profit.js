@@ -4,7 +4,7 @@
 // spent at several sites is divided by working time.
 const { readAllRows } = require("./sheet-rows");
 const { DAILY_REPORT_SHEET, EMPLOYEE_SHEET, readDailyReports, readDayRates, countUnreadableReports } = require("./company-reader");
-const { SALES_SHEET, EXPENSE_SHEET, readFinancialRecords } = require("./financial-sheet-reader");
+const { SALES_SHEET, EXPENSE_SHEET, readFinancialRecords, inPeriod } = require("./financial-sheet-reader");
 const { workingTime } = require("./attendance");
 const { requireLink, requireAdmin } = require("./line-finance-entry");
 
@@ -32,7 +32,7 @@ function divide(amount, weights) {
 }
 
 // An empty month means the whole period.
-function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES, budgets = [] }) {
+function calculateSiteProfit({ month, to = month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES, budgets = [] }) {
   const { records, sales, expenses, siteLabel } = readFinancialRecords({ salesRows, expenseRows, includeSiteNames: true });
   const rates = readDayRates(employeeRows);
   const sites = new Map();
@@ -42,12 +42,12 @@ function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employ
   };
 
   let possibleDoubleYen = 0;
-  for (const record of records.filter((item) => item.date.startsWith(month))) {
+  for (const record of records.filter((item) => inPeriod(item.date, month, to))) {
     site(record.project)[record.kind === "revenue" ? "salesYen" : "expenseYen"] += record.amountYen;
     if (record.isLabor) possibleDoubleYen += record.amountYen;
   }
 
-  const monthReports = readDailyReports(reportRows).filter((report) => report.workDate.startsWith(month));
+  const monthReports = readDailyReports(reportRows).filter((report) => inPeriod(report.workDate, month, to));
   const reports = monthReports.filter((report) => report.employeeId && workingTime(report))
     .map((report) => ({ ...report, minutes: workingTime(report).minutes, site: siteLabel({ id: "", name: report.siteName }) }));
   let daysWithoutRate = 0;
@@ -66,6 +66,7 @@ function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employ
   // The latest budget for a site is the one in force.
   const budgetBySite = new Map(budgets.map((budget) => [siteLabel({ id: "", name: budget.siteName }), budget.amountYen]));
   for (const name of budgetBySite.keys()) site(name).budgetYen = budgetBySite.get(name);
+  for (const { siteName } of budgets) if (siteLabel.isAmbiguous(siteName)) site(siteLabel({ id: "", name: siteName })).ambiguous = true;
 
   const list = [...sites.values()].map((item) => ({ ...item, profitYen: item.salesYen - item.expenseYen - item.laborYen }))
     .sort((a, b) => b.salesYen - a.salesYen || a.profitYen - b.profitYen);

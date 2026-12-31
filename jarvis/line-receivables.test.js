@@ -170,3 +170,13 @@ test("formulas in the invoice sheet are not replaced by numbers", async (t) => {
   assert.match((await app.say(ADMIN, "入金を登録")).text, /登録しました/);
   assert.deepEqual(app.invoices()[0].slice(10, 13), [0, 1099900, "一部入金"], "only cells without a formula are written");
 });
+
+test("the invoice's received amount, balance and status are written in one step", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  await app.choose();
+  await app.say(ADMIN, "入金 今日 100円");
+  const before = app.sheets["09 請求"].writes.length;
+  await app.say(ADMIN, "入金を登録");
+  assert.equal(JSON.stringify(app.sheets["09 請求"].writes.slice(before)), JSON.stringify([[[100, 1099900, "一部入金"]]]));
+});

@@ -86,7 +86,8 @@ async function listBudgets(page, userId) {
     const mark = left < 0 ? " ⚠予算超過" : percent >= WARNING_PERCENT ? " ⚠残りわずか" : "";
     return [
       `・${site.name}${mark}`, ` 予算${yen(site.budgetYen)}のうち${yen(site.usedYen)}(${percent}%)`,
-      ` 経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`, left < 0 ? ` ${yen(-left)}の超過` : ` 残り${yen(left)}`
+      ` 経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`, left < 0 ? ` ${yen(-left)}の超過` : ` 残り${yen(left)}`,
+      ...(site.ambiguous ? [" ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"] : [])
     ].join("\n");
   });
   const skippedText = [["予算", skipped.budgets], ["経費", skipped.expenses], ["日報", skipped.reports]]

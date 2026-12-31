@@ -85,3 +85,23 @@ test("the report and journal files are for the owner and never contain pay per d
   assert.doesNotMatch(text, /33333|未出勤C/);
   assert.match(await (await file("journal", "2026-12")).text(), /"2026-12-01","売掛金","売上高",100000/);
 });
+
+test("a period of up to 12 months shows the total and each month", async (t) => {
+  const { get, file, calls } = await start(t);
+  const { body } = await get("2026-11&to=2026-12");
+  assert.equal(body.profit.total.salesYen, 100007);
+  assert.deepEqual(body.profit.months, [
+    { month: "2026-11", salesYen: 7, expenseYen: 0, laborYen: 0, profitYen: 7 },
+    { month: "2026-12", salesYen: 100000, expenseYen: 10000, laborYen: 21234, profitYen: 68766 }
+  ]);
+  assert.equal(body.accounting.salesTax[0].netYen, 100007);
+  assert.equal(body.attendance.people[0].dayCount, 1);
+  assert.equal((await get("2026-01&to=2026-12")).body.profit.months.length, 12);
+  assert.deepEqual((await get("2026-10&to=2027-01")).body.profit.months.map((line) => line.month), ["2026-10", "2026-11", "2026-12", "2027-01"]);
+  const report = await file("report", "2026-11&to=2026-12");
+  assert.match(report.headers.get("content-disposition"), /one-report-2026-11_2026-12\.csv/);
+  assert.match(await report.text(), /2026-11〜2026-12 月次レポート[\s\S]*"2026-11",7,0,0,7/);
+  const before = calls.length;
+  for (const period of ["2026-01&to=2027-01", "2026-12&to=2026-11", "2026-12&to=x"]) assert.equal((await get(period)).status, 400, period);
+  assert.equal(calls.length, before);
+});

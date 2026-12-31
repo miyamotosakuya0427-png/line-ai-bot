@@ -8,7 +8,7 @@ function dashboardPage() {
 <section id="workspace" class="panel hidden"><h2>JARVISに依頼する</h2><form id="request-form"><label for="request">依頼内容</label><textarea id="request" maxlength="4000" required placeholder="例：今日の業務で優先すべきことを整理して"></textarea><button id="submit" type="submit">依頼を送信</button></form><p id="message" class="status" role="status"></p></section>
 <section id="voice-panel" class="panel hidden"><h2>音声でJARVISに依頼（Windows PC）</h2><p class="muted">マイク入力はボタンを押した間だけ開始します。常時録音・ウェイクワード待機は行いません。認識した文章を確認してから送信してください。</p><div class="row"><button id="voice-start" type="button">🎙 音声入力開始</button><button id="voice-stop" type="button" disabled>音声入力停止</button></div><p id="voice-status" class="status" role="status">音声機能は未起動です。</p><p class="muted">認識した文章は上の依頼欄に入力されます。送信前に必ず確認してください。</p></section>\n<section id="financial-panel" class="panel hidden"><h2>売上・経費・利益</h2><div id="financial-summary" class="muted" style="white-space:pre-line">未取得</div></section>
 <section id="company-panel" class="panel hidden"><h2>会社データ（日報集計）</h2><div id="company-analytics" class="muted">未取得</div><form id="company-question-form"><label for="company-question">会社データ（売上・経費・日報）について質問</label><textarea id="company-question" maxlength="4000" required placeholder="例：日報から現場ごとの稼働状況を教えて"></textarea><button id="company-submit" type="submit">会社データを使って質問</button></form></section>
-<section id="monthly-panel" class="panel hidden"><h2>月ごとの集計（代表者のみ）</h2><form id="monthly-form"><label for="monthly-month">月</label><input id="monthly-month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="2026-12"><button id="monthly-submit">この月を集計</button></form><p id="monthly-status" class="status" role="status"></p><div id="monthly-result"></div></section>
+<section id="monthly-panel" class="panel hidden"><h2>月ごとの集計（代表者のみ）</h2><form id="monthly-form"><label for="monthly-month">月</label><input id="monthly-month" type="month" required pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="2026-12"><label for="monthly-to">終わりの月（まとめて見るときだけ・最大12か月）</label><input id="monthly-to" type="month" pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="2027-03"><button id="monthly-submit">集計する</button></form><p id="monthly-status" class="status" role="status"></p><div id="monthly-result"></div></section>
 <section id="departments-panel" class="panel hidden"><h2>独立AI部門</h2><div id="department-list" class="muted">未取得</div><form id="department-task-form"><label for="department-select">担当部署</label><select id="department-select"></select><label for="department-task">依頼内容</label><textarea id="department-task" maxlength="4000" required placeholder="担当部署に依頼する内容"></textarea><button id="department-task-submit" type="submit">担当AIに依頼</button></form><p id="department-task-status" class="status"></p><h3>補助金・助成金リサーチ</h3><div id="subsidy-sources" class="muted">公式情報源を確認中</div></section>
 <section id="content-panel" class="panel hidden"><h2>ONE CONTENT｜動画・広報部</h2><div id="content-status" class="muted">制作フロー未取得</div><div id="content-projects" class="muted"></div><ol id="content-stages"></ol><form id="content-task-form"><label for="content-task">動画AIに依頼</label><textarea id="content-task" maxlength="4000" required placeholder="例：次の10分歴史動画の企画・史料確認・台本・難読漢字の読み確認を作成"></textarea><button id="content-task-submit" type="submit">動画制作タスクを開始</button></form><h3>100本まとめて企画登録</h3><label for="batch-channel">投稿先</label><select id="batch-channel"><option value="history">時をかける日本史</option><option value="finance">金融・投資解説（別チャンネル・未設定）</option></select><label for="batch-ideas">企画タイトル（1行に1本・最大100本）</label><textarea id="batch-ideas" placeholder="例：江戸の町火消しの仕組み&#10;戦国時代の兵糧攻め"></textarea><button id="batch-submit" type="button">企画を一括登録（無料・制作開始なし）</button><p id="batch-status" class="status"></p><h3>制作キュー</h3><p class="muted">標準は8〜12分の長尺動画です。史料確認・読み確認・録音実測・素材権利・書き出し・最終検査の証跡が揃わない限り、次工程へ進めません。</p><div id="batch-summary" class="muted">未取得</div><div id="batch-list"></div><h3>代表者の承認待ち</h3><div id="approval-inbox" class="muted">未取得</div><h3>公開前品質検査</h3><div id="content-qa" class="muted"></div><p class="muted">有料生成・YouTube公開は代表者承認が必要。現状はワークフロー定義のみで、定期制作・自動公開は有効化されていません。</p></section>
 <section id="approvals-panel" class="panel hidden"><h2>代表者承認・履歴</h2><p class="muted">ここで記録するのは承認状態のみです。承認しても公開・送信・支払いなどの外部処理は実行されません。表示と承認には代表者トークンが必要です。</p><form id="approval-form"><label for="approval-department">依頼部署</label><select id="approval-department"><option value="content">動画・広報部</option><option value="office">事務・補助金部</option><option value="tax">税務・会計部</option><option value="management">経営企画部</option><option value="construction">建設・現場部</option><option value="procurement">購買・車両重機部</option><option value="hr">人事・労務部</option><option value="recycling">資源循環・産廃部</option><option value="safety">安全・法令部</option><option value="affiliate">販売・アフィリエイト部</option><option value="invest">投資分析部</option><option value="trader">トレード研究部</option><option value="jarvis">JARVIS統括室</option></select><label for="approval-action">承認区分</label><select id="approval-action"><option value="publish">公開・投稿</option><option value="external_submit">外部提出・申請</option><option value="financial">送金・納税・会計確定</option><option value="contract">契約・発注</option><option value="delete">削除</option><option value="permission_change">権限変更</option><option value="unknown">その他・要確認</option></select><label for="approval-summary">承認内容</label><input id="approval-summary" maxlength="300" required placeholder="例：動画「江戸の大火」の公開承認"><label for="approval-details">詳細・確認事項</label><textarea id="approval-details" maxlength="8000" placeholder="金額、対象、提出先、URL、確認事項など"></textarea><button id="approval-submit" type="submit">承認依頼を記録</button></form><p id="approval-status" class="status" role="status"></p><div class="row"><h3 style="flex:1">承認履歴</h3><button id="approval-refresh" type="button">更新</button></div><div id="approval-list"></div></section>
@@ -46,6 +46,7 @@ function renderProfit(box,profit){
  if(profit.possibleDoubleYen)warnings.push("経費に外注費や給与が"+yen(profit.possibleDoubleYen)+"あります。人件費と二重の可能性があります");
  if(skipped)warnings.push("日付や数字を読めず、入っていないもの："+skipped);
  if(warnings.length)addCard(box,"⚠ 確認してください",warnings);
+ if(profit.months.length>1)for(const line of profit.months)addCard(box,line.month.replace("-","年")+"月　差引 "+yen(line.profitYen),[profitLine(line)]);
  for(const site of profit.sites)addCard(box,site.name+"　差引 "+yen(site.profitYen),[profitLine(site)]);
  if(profit.siteCount>profit.sites.length)addLine(box,"p","ほか"+(profit.siteCount-profit.sites.length)+"現場","muted");
  addLine(box,"p","人件費は「単価 × 日報が出た日数」です。残業や半日の調整、会社全体の経費の割り振りはしていません。","muted");
@@ -77,26 +78,26 @@ function renderAccounting(box,accounting){
  }
  if(!accounting.paymentsRead)addLine(box,"p","「10 入金」シートがないため、入金は入っていません。","muted");
 }
-function addDownload(box,label,type,month){
+function addDownload(box,label,type,month,to){
  const button=addLine(box,"button",label);button.type="button";
  button.addEventListener("click",async()=>{
   const current=monthlyRequest;button.disabled=true;
   try{
-   const response=await fetch("/v1/company/monthly/file?type="+type+"&month="+month,{headers:{Authorization:"Bearer "+ownerToken}});
+   const response=await fetch("/v1/company/monthly/file?type="+type+"&month="+month+"&to="+to,{headers:{Authorization:"Bearer "+ownerToken}});
    if(!response.ok)throw new Error((await response.json().catch(()=>({}))).error||"通信エラー ("+response.status+")");
    const blob=await response.blob();if(current!==monthlyRequest)return;
-   const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="one-"+type+"-"+month+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+   const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download="one-"+type+"-"+month+(to===month?"":"_"+to)+".csv";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
   }catch(error){if(current===monthlyRequest)$("monthly-status").textContent="保存できませんでした："+error.message}
   finally{button.disabled=false}
  });
 }
 $("monthly-form").addEventListener("submit",async event=>{
- event.preventDefault();const current=++monthlyRequest;const month=$("monthly-month").value;
+ event.preventDefault();const current=++monthlyRequest;const month=$("monthly-month").value;const to=$("monthly-to").value||month;
  $("monthly-submit").disabled=true;$("monthly-result").replaceChildren();$("monthly-status").textContent="集計しています…";
  try{
-  const data=await api("/v1/company/monthly?month="+encodeURIComponent(month));
+  const data=await api("/v1/company/monthly?month="+encodeURIComponent(month)+"&to="+encodeURIComponent(to));
   if(current!==monthlyRequest)return;
-  $("monthly-status").textContent=data.month.replace("-","年")+"月の集計";renderProfit($("monthly-result"),data.profit);renderAttendance($("monthly-result"),data.attendance);renderAccounting($("monthly-result"),data.accounting);addLine($("monthly-result"),"h3","ファイルで保存（CSV）");addDownload($("monthly-result"),"月次レポートを保存","report",data.month);addDownload($("monthly-result"),"仕訳データを保存（税理士・会計ソフト用）","journal",data.month);
+  $("monthly-status").textContent=data.month.replace("-","年")+"月"+(data.to===data.month?"":"〜"+data.to.replace("-","年")+"月")+"の集計";renderProfit($("monthly-result"),data.profit);renderAttendance($("monthly-result"),data.attendance);renderAccounting($("monthly-result"),data.accounting);addLine($("monthly-result"),"h3","ファイルで保存（CSV）");addDownload($("monthly-result"),"月次レポートを保存","report",data.month,data.to);addDownload($("monthly-result"),"仕訳データを保存（税理士・会計ソフト用）","journal",data.month,data.to);
  }catch(error){if(current===monthlyRequest)$("monthly-status").textContent="集計できませんでした："+error.message}
  finally{if(current===monthlyRequest)$("monthly-submit").disabled=false}
 });

@@ -69,3 +69,9 @@ test("text cannot become a formula or break the file", () => {
 test("account candidates", () => {
   for (const [text, account] of [["材料費 生コン", "材料費"], ["外注費 足場材料", "外注費"], ["ガソリン", "車両費"], ["高速代", "旅費交通費"], ["何か", "要確認"]]) assert.equal(accountFor(text), account);
 });
+
+test("words that only contain an account's keyword are not mistaken for it", () => {
+  for (const [text, account] of [["人工芝", "要確認"], ["人工 2人", "外注費"], ["グリース", "要確認"], ["リース料", "賃借料"], ["水道管", "要確認"], ["水道代", "水道光熱費"]]) {
+    assert.equal(accountFor(text), account, text);
+  }
+});

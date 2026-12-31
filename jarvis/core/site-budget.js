@@ -45,7 +45,7 @@ async function listBudgets({ input, callSheets }) {
   const { budgets, skipped } = readBudgets(budgetRows);
   const result = calculateSiteProfit({ month: "", salesRows, expenseRows, reportRows, employeeRows, budgets, maxSites: Infinity });
   const sites = result.sites.filter((site) => site.budgetYen > 0)
-    .map(({ name, budgetYen, expenseYen, laborYen }) => ({ name, budgetYen, expenseYen, laborYen, usedYen: expenseYen + laborYen }))
+    .map(({ name, budgetYen, expenseYen, laborYen, ambiguous = false }) => ({ name, ambiguous, budgetYen, expenseYen, laborYen, usedYen: expenseYen + laborYen }))
     .sort((a, b) => b.usedYen / b.budgetYen - a.usedYen / a.budgetYen);
   return {
     ok: true, total: sites.length, sites: sites.slice(offset, offset + PAGE_SIZE),

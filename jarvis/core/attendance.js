@@ -3,7 +3,7 @@
 // other employees only themselves. This is a summary, not a payroll calculation.
 const { readAllRows } = require("./sheet-rows");
 const { DAILY_REPORT_SHEET, EMPLOYEE_SHEET, readDailyReports, readEmployees, countUnreadableReports } = require("./company-reader");
-const { parseDate } = require("./financial-sheet-reader");
+const { parseDate, inPeriod } = require("./financial-sheet-reader");
 const { requireLink, requireAdmin, readActiveLinks } = require("./line-finance-entry");
 
 function fail(statusCode, message) {
@@ -61,8 +61,8 @@ function summarizeAttendance(reports) {
   };
 }
 
-function summarizeCompanyAttendance(month, rows) {
-  const { people, sites, skipped } = summarizeAttendance(readDailyReports(rows).filter((report) => report.workDate.startsWith(month)));
+function summarizeCompanyAttendance(month, rows, to = month) {
+  const { people, sites, skipped } = summarizeAttendance(readDailyReports(rows).filter((report) => inPeriod(report.workDate, month, to)));
   return {
     sites,
     // A row without a readable date could belong to any month.

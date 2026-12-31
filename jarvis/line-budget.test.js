@@ -67,3 +67,12 @@ test("ordinary questions are left to the AI chat", async (t) => {
   for (const message of ["予算の立て方を教えて", "予算 どう決める?", "予算内で済ませるには"]) assert.equal(bot.handles(message, source), false, message);
   for (const message of ["予算", "予算 A邸 300万円", "予算一覧 2ページ"]) assert.equal(bot.handles(message, source), true, message);
 });
+
+test("a site name shared by several site IDs is pointed out, because its costs cannot be matched", async (t) => {
+  const app = await start(t, [expense("2026-12-01", "A邸", 900000, "P1"), expense("2026-12-01", "A邸", 900000, "P2")]);
+  await app.set("予算 A邸 100万円");
+  await app.set("予算 B邸 100万円");
+  const { text } = await app.say(ADMIN, "予算一覧");
+  assert.match(text, /・Ａ邸[^・]*⚠ 同じ名前の現場IDが複数あり/);
+  assert.equal(text.match(/現場IDが複数/g).length, 1);
+});
