@@ -203,7 +203,11 @@ async function listReports(text, userId) {
 }
 
 async function selectReport(operation, reportId, userId) {
-  const { reports, scope, problem } = await fetchReports(userId, { reportId });
+  // Loading takes time, so a message sent meanwhile replaces this choice, and this
+  // choice replaces any earlier message the AI is still reading.
+  const { answer, current: isCurrent } = await turns.run(userId, () => fetchReports(userId, { reportId }));
+  if (!isCurrent) return SUPERSEDED;
+  const { reports, scope, problem } = answer;
   if (problem) return problem;
   if (!reports.length) return { text: "この日報は選べません。取消済みか、ほかの人の日報です。" };
   if (reports.length > 1) return { text: "同じIDの日報が複数あるため、LINEでは変更できません。スプレッドシートで直してください。" };
@@ -211,8 +215,6 @@ async function selectReport(operation, reportId, userId) {
   const { version } = current;
   const author = scope === "all" ? `記入者:${current.employeeName}\n` : "";
   const details = author + reportLines(current).join("\n");
-  // Choosing a report replaces any message the AI is still reading.
-  turns.cancel(userId);
   if (operation === "cancel") {
     remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() });
     return { text: `この日報を取り消しますか?\n\n${details}`, choices: [CONFIRM.cancel, CANCEL] };

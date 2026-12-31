@@ -1,7 +1,7 @@
 "use strict";
 
-// The AI can finish reading an earlier message after a later one. Each message that
-// waits for the AI starts a turn; a turn is current only until a newer message from
+// Work for an earlier message can finish after a later one. Each message that waits
+// for the AI or for JARVIS starts a turn; a turn is current only until a newer message from
 // the same sender starts another one or cancels it.
 function createTurns() {
   const latest = new Map();

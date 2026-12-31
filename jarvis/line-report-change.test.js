@@ -190,3 +190,39 @@ test("the sheet side also refuses other people's reports to anyone but an admini
   assert.equal(app.callScript({ ...change, employeeId: "EMP901" }).found, false);
   assert.equal(app.reports().length, 1);
 });
+
+test("a message sent while a chosen report is loading wins over the choice", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const choice = (await app.say(STAFF, "日報一覧")).choices[0].text;
+
+  // The AI answers the newer report only after the older choice has loaded.
+  const choosing = app.say(STAFF, choice);
+  const drafting = bot.createDraft("日報 新しい内容", STAFF, async () => {
+    await choosing;
+    return JSON.stringify({ ...REPORT, siteName: "新しい現場" });
+  });
+  assert.match((await choosing).text, /この内容は使いませんでした/);
+  assert.match((await drafting).text, /登録しますか[\s\S]*新しい現場/);
+  assert.match((await app.say(STAFF, "日報を登録")).text, /登録しました/);
+  assert.equal(app.reports().length, 2);
+
+  const cancelled = app.say(STAFF, choice);
+  assert.match((await app.say(STAFF, "日報をやめる")).text, /やめました/);
+  assert.match((await cancelled).text, /この内容は使いませんでした/);
+  assert.match((await app.say(STAFF, "日報訂正 終了を18時")).text, /先に「日報一覧」/);
+});
+
+test("choosing a report replaces an earlier message the AI is still reading", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const choice = (await app.say(STAFF, "日報一覧")).choices[0].text;
+  let finish;
+  const drafting = bot.createDraft("日報 前の内容", STAFF, () => new Promise((resolve) => {
+    finish = () => resolve(JSON.stringify(REPORT));
+  }));
+  assert.match((await app.say(STAFF, choice)).text, /この日報を訂正します/);
+  finish();
+  assert.match((await drafting).text, /この内容は使いませんでした/);
+  assert.match((await app.correct(STAFF, { workerCount: 4 })).text, /人数:3 → 4/);
+});
