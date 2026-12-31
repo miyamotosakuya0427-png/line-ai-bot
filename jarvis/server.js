@@ -13,6 +13,7 @@ const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, cou
 const { buildDailyReportAnalytics } = require("./core/company-analytics");
 const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialSheets, readReceivablesSheets } = require("./core/financial-sheet-reader");
 const { readAllRows } = require("./core/sheet-rows");
+const { readMonthlyAttendance, listMissingReports } = require("./core/attendance");
 const { saveReport, listReports, changeReport } = require("./core/daily-report-entry");
 const { saveLineFinanceEntry, listLineExpenseRequests, reviewLineExpenseRequest, summarizeMonth } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
@@ -562,11 +563,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,200,await (url.pathname.endsWith("/change")?changeReport:listReports)({input,callSheets}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
-      if (req.method==="POST" && ["/v1/line-bot/finance","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary"].includes(url.pathname)) {
+      if (req.method==="POST" && ["/v1/line-bot/finance","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary","/v1/line-bot/attendance","/v1/line-bot/missing-reports"].includes(url.pathname)) {
         if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const input=await readJson(req);
         if (url.pathname==="/v1/line-bot/finance") return json(res,201,await saveLineFinanceEntry({input,callSheets,now}));
+        if (url.pathname==="/v1/line-bot/attendance") return json(res,200,await readMonthlyAttendance({input,callSheets}));
+        if (url.pathname==="/v1/line-bot/missing-reports") return json(res,200,await listMissingReports({input,callSheets}));
         if (url.pathname==="/v1/line-bot/monthly-summary") return json(res,200,await summarizeMonth({input,callSheets}));
         return json(res,200,await (url.pathname.endsWith("/review")?reviewLineExpenseRequest:listLineExpenseRequests)({input,callSheets}));
       }

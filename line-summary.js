@@ -16,9 +16,7 @@ function handles(message, source) {
 
 // Returns YYYY-MM in Japan time, or null for a month that does not exist.
 // A month without a year means the latest one that has started.
-function selectMonth(message, now) {
-  const match = parse(message);
-  const [period, year, month] = match[1] ? match.slice(1, 4) : match.slice(4, 7);
+function toMonth([period, year, month], now) {
   const today = new Date(now + 9 * 60 * 60 * 1000);
   let y = today.getUTCFullYear();
   let m = today.getUTCMonth() + 1;
@@ -78,6 +76,11 @@ function describe({ month, scope, sales, expenses, pending, reports, sites = [],
   return lines.join("\n");
 }
 
+function selectMonth(message, now) {
+  const match = parse(message);
+  return toMonth(match[1] ? match.slice(1, 4) : match.slice(4, 7), now);
+}
+
 async function handleCommand(message, userId, now = Date.now()) {
   const month = selectMonth(message, now);
   if (!month) return { text: "月は1〜12で送ってください。例)12月の集計" };
@@ -91,4 +94,4 @@ async function handleCommand(message, userId, now = Date.now()) {
   };
 }
 
-module.exports = { handles, handleCommand };
+module.exports = { handles, handleCommand, PERIOD, toMonth, hours };
