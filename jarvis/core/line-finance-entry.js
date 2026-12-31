@@ -116,4 +116,15 @@ async function reviewLineExpenseRequest({ input, callSheets }) {
   return { ok: true, found: found === true, changed: changed === true, status: status || "" };
 }
 
-module.exports = { listLineExpenseRequests, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };
+// Administrators get the whole company; everyone else only their own reports.
+async function summarizeMonth({ input, callSheets }) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input?.month || "")) throw fail(400, "Invalid month");
+  const link = await requireLink(input.lineUserId, callSheets);
+  if (!link.isAdmin && !link.employeeId) throw fail(403, "従業員情報を確認できません");
+  const { ok, ...summary } = await callSheets("monthlySummary", link.isAdmin
+    ? { month: input.month, adminLineUserId: input.lineUserId }
+    : { month: input.month, employeeId: link.employeeId });
+  return { ok: true, scope: link.isAdmin ? "company" : "own", month: input.month, ...summary };
+}
+
+module.exports = { listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };

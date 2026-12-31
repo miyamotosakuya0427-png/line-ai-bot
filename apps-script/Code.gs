@@ -46,6 +46,7 @@ function doPost(e) {
     if (data.action === "appendDailyReport") return appendDailyReport(ss, data);
     if (data.action === "listDailyReports") return listDailyReports(ss, data);
     if (data.action === "changeDailyReport") return changeDailyReport(ss, data);
+    if (data.action === "monthlySummary") return monthlySummary(ss, data);
     if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
@@ -499,6 +500,121 @@ function reviewExpenseRequest(ss, data) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * 1か月分を全行から集計する。employeeIdがあれば本人の日報だけ、なければ会社全体(管理者のみ)。
+ * 日付や金額を読めない行は集計に入れず、件数をskippedで返す。シートを読めない項目はnullになる。
+ */
+function monthlySummary(ss, data) {
+  const month = String(data.month || "");
+  const employeeId = String(data.employeeId || "").trim();
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return output({ ok: false, error: "Invalid month" });
+  if (employeeId) return output({ ok: true, reports: summarizeReports(ss, month, employeeId) });
+  if (!isActiveAdmin(ss, String(data.adminLineUserId || ""))) return output({ ok: false, error: "Administrator authorization required" });
+
+  const sites = {};
+  const sales = summarizeMoney(ss, month, "04 売上", "税抜売上", "税込売上", (name, net) => { siteTotal(sites, name).salesNet += net; });
+  const expenses = summarizeMoney(ss, month, EXPENSE_SHEET_NAME, "税抜金額", "税込金額", (name, net) => { siteTotal(sites, name).expenseNet += net; });
+  const siteList = Object.keys(sites).map(name => Object.assign({ name: name }, sites[name]))
+    .sort((a, b) => b.salesNet - a.salesNet || b.expenseNet - a.expenseNet);
+  return output({
+    ok: true, sales: sales, expenses: expenses, pending: summarizePending(ss, month),
+    reports: summarizeReports(ss, month, ""), siteCount: siteList.length, sites: siteList.slice(0, 5)
+  });
+}
+
+function siteTotal(sites, name) {
+  if (!Object.prototype.hasOwnProperty.call(sites, name)) sites[name] = { salesNet: 0, expenseNet: 0 };
+  return sites[name];
+}
+
+/** 見出しが一致するシートの全行を返す。空行は除く。読めなければnull。 */
+function readRecords(ss, sheetName, headers) {
+  const sheet = ss.getSheetByName(sheetName);
+  if (!sheet || !headersMatch(sheet, headers)) return null;
+  const range = sheet.getDataRange();
+  const values = range.getValues();
+  const shown = range.getDisplayValues();
+  return values.map((row, i) => ({
+    value: name => row[headers.indexOf(name)],
+    text: name => String(shown[i][headers.indexOf(name)] || "").trim()
+  })).filter((_, i) => i > 0 && shown[i].some(cell => String(cell).trim() !== ""));
+}
+
+/** シートの日付表示の形式に左右されないよう、日付の値はそのまま読む。読めなければ空文字。 */
+function isoDate(ss, value) {
+  if (Object.prototype.toString.call(value) === "[object Date]") {
+    return isNaN(value.getTime()) ? "" : Utilities.formatDate(value, ss.getSpreadsheetTimeZone(), "yyyy-MM-dd");
+  }
+  const match = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/.exec(String(value).trim());
+  return match ? match[1] + "-" + match[2].padStart(2, "0") + "-" + match[3].padStart(2, "0") : "";
+}
+
+function yenAmount(value) {
+  if (typeof value === "number") return value;
+  const text = String(value).trim().replace(/[¥￥,円\s]/g, "");
+  return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+}
+
+function summarizeMoney(ss, month, sheetName, netHeader, grossHeader, addSite) {
+  const records = readRecords(ss, sheetName, FINANCIAL_HEADERS[sheetName]);
+  if (!records) return null;
+  const total = { count: 0, net: 0, gross: 0, skipped: 0 };
+  records.forEach(record => {
+    const date = isoDate(ss, record.value("日付"));
+    if (date && date.slice(0, 7) !== month) return;
+    const net = yenAmount(record.value(netHeader));
+    const gross = yenAmount(record.value(grossHeader));
+    if (!date || !Number.isFinite(net) || !Number.isFinite(gross)) { total.skipped++; return; }
+    total.count++;
+    total.net += net;
+    total.gross += gross;
+    addSite(record.text("現場名") || record.text("現場ID") || "現場名なし", net);
+  });
+  return total;
+}
+
+function summarizePending(ss, month) {
+  if (!ss.getSheetByName(EXPENSE_REQUEST_SHEET)) return { count: 0, gross: 0 };
+  const records = readRecords(ss, EXPENSE_REQUEST_SHEET, EXPENSE_REQUEST_HEADERS);
+  if (!records) return null;
+  const waiting = records.filter(record => record.text("状態") === "確認待ち" &&
+    isoDate(ss, record.value("日付")).slice(0, 7) === month);
+  return { count: waiting.length, gross: waiting.reduce((sum, record) => sum + (yenAmount(record.value("税込金額")) || 0), 0) };
+}
+
+/** minutesは日報1件ごとの「終了－開始－休憩」の合計。日をまたぐ作業も数える。 */
+function summarizeReports(ss, month, employeeId) {
+  const total = { count: 0, people: 0, days: 0, workers: 0, minutes: 0, overlaps: 0, skipped: 0 };
+  if (!ss.getSheetByName(DAILY_REPORT_SHEET)) return total;
+  const records = readRecords(ss, DAILY_REPORT_SHEET, DAILY_REPORT_HEADERS);
+  if (!records) return null;
+  const people = {}, days = {}, places = {};
+  const clock = text => {
+    const match = /^(\d{1,2}):(\d{2})(:\d{2})?$/.exec(text);
+    return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+  };
+  records.forEach(record => {
+    const id = record.text(DAILY_REPORT_HEADERS[3]);
+    if (employeeId && id !== employeeId) return;
+    const date = isoDate(ss, record.value(DAILY_REPORT_HEADERS[2]));
+    if (date && date.slice(0, 7) !== month) return;
+    const start = clock(record.text(DAILY_REPORT_HEADERS[7]));
+    const end = clock(record.text(DAILY_REPORT_HEADERS[8]));
+    const rest = Number(record.text(DAILY_REPORT_HEADERS[9]) || NaN);
+    const workers = Number(record.text(DAILY_REPORT_HEADERS[10]) || NaN);
+    if (!date || ![start, end, rest, workers].every(Number.isFinite)) { total.skipped++; return; }
+    const place = date + "\n" + record.text(DAILY_REPORT_HEADERS[5]);
+    if (places[place]) total.overlaps++;
+    places[place] = people[id] = days[date] = true;
+    total.count++;
+    total.workers += workers;
+    total.minutes += Math.max(0, (end < start ? end + 1440 : end) - start - rest);
+  });
+  total.people = Object.keys(people).length;
+  total.days = Object.keys(days).length;
+  return total;
 }
 
 function isActiveAdmin(ss, lineUserId) {

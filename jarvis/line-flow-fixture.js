@@ -19,7 +19,10 @@ function makeSheet(rows) {
     writes: [],
     getLastRow: () => rows.length,
     getLastColumn: () => Math.max(...rows.map((row) => row.length)),
-    getDataRange: () => ({ getValues: () => rows.map((row) => [...row]) }),
+    getDataRange: () => ({
+      getValues: () => rows.map((row) => [...row]),
+      getDisplayValues: () => rows.map((row) => row.map((value) => String(value ?? "")))
+    }),
     deleteRow: (row) => { rows.splice(row - 1, 1); },
     getRange(row, column, height = 1, width = 1) {
       return {
@@ -50,6 +53,7 @@ async function startFlow(t, bot, extraSheets = {}) {
   };
   const ss = {
     getSheetByName: (name) => sheets[name] || null,
+    getSpreadsheetTimeZone: () => "Asia/Tokyo",
     insertSheet: (name) => (sheets[name] = makeSheet([]))
   };
   const script = {
@@ -58,6 +62,7 @@ async function startFlow(t, bot, extraSheets = {}) {
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (name) => ({ JARVIS_SHEETS_TOKEN: "s".repeat(64), SPREADSHEET_ID: "sheet" })[name] || null
     }) },
+    Utilities: { formatDate: (date, timeZone) => new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date) },
     SpreadsheetApp: { openById: () => ss },
     ContentService: { MimeType: {}, createTextOutput: (content) => ({ content, setMimeType() { return this; } }) }
   };
@@ -89,7 +94,11 @@ async function startFlow(t, bot, extraSheets = {}) {
     assert.equal(bot.handles(message, { type: "user", userId: user }), true, message);
     return bot.handleCommand(message, user);
   };
-  return { sheets, say, loseNextResponse: () => { failNext = true; } };
+  // Calls the Apps Script directly, without the checks in JARVIS.
+  const callScript = (fields) => JSON.parse(script.doPost({
+    postData: { contents: JSON.stringify({ token: "s".repeat(64), ...fields }) }
+  }).content);
+  return { sheets, say, callScript, loseNextResponse: () => { failNext = true; } };
 }
 
 module.exports = { startFlow, ADMIN, STAFF, OTHER, UNLINKED };

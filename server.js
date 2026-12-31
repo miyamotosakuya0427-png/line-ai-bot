@@ -3,7 +3,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
-const chatForms = [require("./line-daily-report"), require("./line-finance")];
+const chatForms = [require("./line-summary"), require("./line-daily-report"), require("./line-finance")];
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 1024 * 1024;
