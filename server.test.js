@@ -268,3 +268,26 @@ test("report messages are ordinary questions in groups and when JARVIS is not co
   await bot.waitForReplies(2);
   assert.equal(bot.replies[1].text, "answer:日報 off");
 });
+
+test("an expense goes through the signed webhook, confirmation and JARVIS", async (t) => {
+  const sent = [];
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: () => Response.json({ output_text: JSON.stringify({
+      date: "2026-12-31", siteName: null, item: "ガソリン", partner: null, category: null, paymentMethod: null,
+      notes: null, amountYen: 6800, taxBasis: "included", taxRate: 10
+    }) }),
+    jarvis: (body) => {
+      sent.push(body);
+      return Response.json({ ok: true, saved: true }, { status: 201 });
+    }
+  });
+  await bot.send(textEvent("U-admin", "経費 ガソリン 6,800円"));
+  await bot.waitForReplies(1);
+  assert.deepEqual(bot.replies[0].choices, ["経費を登録", "経費をやめる"]);
+  assert.equal(sent.length, 0);
+  await bot.send(textEvent("U-admin", "経費を登録"));
+  await bot.waitForReplies(2);
+  assert.equal(sent[0].amountYen, 6800);
+  assert.equal(sent[0].lineUserId, "U-admin");
+});

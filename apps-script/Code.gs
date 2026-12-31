@@ -44,6 +44,7 @@ function doPost(e) {
     if (data.action === "bootstrapAdmin") return bootstrapAdmin(ss, data, props);
     if (data.action === "reviewLineLink") return reviewLineLink(ss, data);
     if (data.action === "appendDailyReport") return appendDailyReport(ss, data);
+    if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
 
     const sheetName = String(data.sheetName || "");
     const sheet = ss.getSheetByName(sheetName);
@@ -278,6 +279,44 @@ function appendDailyReport(ss, data) {
       report.materials || "", report.notes || ""
     ].map(value => typeof value === "string" && /^\s*=/.test(value) ? "'" + value : value);
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+    return output({ ok: true, saved: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const FINANCIAL_HEADERS = {
+  "04 売上": ["売上ID", "日付", "現場ID", "現場名", "得意先", "内容", "税抜売上", "消費税", "税込売上", "請求ID", "備考", "登録日時"],
+  "05 経費": ["経費ID", "日付", "現場ID", "現場名", "区分", "項目", "支払先", "税抜金額", "消費税", "税込金額", "支払方法", "領収書URL", "備考", "登録日時"]
+};
+
+/** 売上・経費を1件追記する。同じIDの再送は追記しない。シートの新規作成や見出しの変更はしない。 */
+function appendFinancialRecord(ss, data) {
+  const sheetName = String(data.sheetName || "");
+  const expected = Object.prototype.hasOwnProperty.call(FINANCIAL_HEADERS, sheetName) ? FINANCIAL_HEADERS[sheetName] : null;
+  const row = data.row;
+  if (!expected || !Array.isArray(row) || row.length !== expected.length || !String(row[0] || "").trim() ||
+      !row.every(value => typeof value === "string" || Number.isFinite(value))) {
+    return output({ ok: false, error: "Invalid financial record" });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = ss.getSheetByName(sheetName);
+    if (!sheet) return output({ ok: false, error: "Financial sheet not found" });
+    const headers = sheet.getRange(1, 1, 1, expected.length).getDisplayValues()[0];
+    if (JSON.stringify(headers) !== JSON.stringify(expected)) {
+      return output({ ok: false, error: "Financial sheet headers do not match" });
+    }
+    const lastRow = sheet.getLastRow();
+    if (lastRow >= 2) {
+      const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
+      if (existing.includes(String(row[0]))) return output({ ok: true, saved: true, duplicate: true });
+    }
+    const safeRow = row.map(value =>
+      typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value
+    );
+    sheet.getRange(lastRow + 1, 1, 1, safeRow.length).setValues([safeRow]);
     return output({ ok: true, saved: true });
   } finally {
     lock.releaseLock();
