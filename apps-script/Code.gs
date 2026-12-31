@@ -45,6 +45,9 @@ function doPost(e) {
     if (data.action === "reviewLineLink") return reviewLineLink(ss, data);
     if (data.action === "appendDailyReport") return appendDailyReport(ss, data);
     if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
+    if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
+    if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
+    if (data.action === "reviewExpenseRequest") return reviewExpenseRequest(ss, data);
 
     const sheetName = String(data.sheetName || "");
     const sheet = ss.getSheetByName(sheetName);
@@ -290,37 +293,143 @@ const FINANCIAL_HEADERS = {
   "05 経費": ["経費ID", "日付", "現場ID", "現場名", "区分", "項目", "支払先", "税抜金額", "消費税", "税込金額", "支払方法", "領収書URL", "備考", "登録日時"]
 };
 
+function isFinancialRow(row, expected) {
+  return Array.isArray(row) && row.length === expected.length && Boolean(String(row[0] || "").trim()) &&
+    row.every(value => typeof value === "string" || Number.isFinite(value));
+}
+
+/** 同じIDがなければ1行追記する。追記したらtrue。呼び出し側でロックを取ること。 */
+function appendRowOnce(sheet, row) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
+    if (existing.includes(String(row[0]))) return false;
+  }
+  const safeRow = row.map(value =>
+    typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value
+  );
+  sheet.getRange(lastRow + 1, 1, 1, safeRow.length).setValues([safeRow]);
+  return true;
+}
+
+function headersMatch(sheet, expected) {
+  return JSON.stringify(sheet.getRange(1, 1, 1, expected.length).getDisplayValues()[0]) === JSON.stringify(expected);
+}
+
 /** 売上・経費を1件追記する。同じIDの再送は追記しない。シートの新規作成や見出しの変更はしない。 */
 function appendFinancialRecord(ss, data) {
   const sheetName = String(data.sheetName || "");
   const expected = Object.prototype.hasOwnProperty.call(FINANCIAL_HEADERS, sheetName) ? FINANCIAL_HEADERS[sheetName] : null;
   const row = data.row;
-  if (!expected || !Array.isArray(row) || row.length !== expected.length || !String(row[0] || "").trim() ||
-      !row.every(value => typeof value === "string" || Number.isFinite(value))) {
-    return output({ ok: false, error: "Invalid financial record" });
-  }
+  if (!expected || !isFinancialRow(row, expected)) return output({ ok: false, error: "Invalid financial record" });
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
     const sheet = ss.getSheetByName(sheetName);
     if (!sheet) return output({ ok: false, error: "Financial sheet not found" });
-    const headers = sheet.getRange(1, 1, 1, expected.length).getDisplayValues()[0];
-    if (JSON.stringify(headers) !== JSON.stringify(expected)) {
-      return output({ ok: false, error: "Financial sheet headers do not match" });
-    }
-    const lastRow = sheet.getLastRow();
-    if (lastRow >= 2) {
-      const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
-      if (existing.includes(String(row[0]))) return output({ ok: true, saved: true, duplicate: true });
-    }
-    const safeRow = row.map(value =>
-      typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value
-    );
-    sheet.getRange(lastRow + 1, 1, 1, safeRow.length).setValues([safeRow]);
-    return output({ ok: true, saved: true });
+    if (!headersMatch(sheet, expected)) return output({ ok: false, error: "Financial sheet headers do not match" });
+    return output(appendRowOnce(sheet, row) ? { ok: true, saved: true } : { ok: true, saved: true, duplicate: true });
   } finally {
     lock.releaseLock();
   }
+}
+
+const EXPENSE_SHEET_NAME = "05 経費";
+const EXPENSE_REQUEST_SHEET = "15 経費申請";
+const EXPENSE_REQUEST_HEADERS = FINANCIAL_HEADERS[EXPENSE_SHEET_NAME].concat(
+  ["申請者LINEユーザーID", "申請者従業員ID", "申請者", "状態", "処理者LINEユーザーID", "処理日時"]
+);
+
+/** スタッフの経費を承認待ちとして記録する。「05 経費」には承認されるまで書かない。 */
+function submitExpenseRequest(ss, data) {
+  const lineUserId = String(data.lineUserId || "");
+  if (!isFinancialRow(data.row, FINANCIAL_HEADERS[EXPENSE_SHEET_NAME]) || !/^U[0-9a-f]{32}$/i.test(lineUserId)) {
+    return output({ ok: false, error: "Invalid expense request" });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    let sheet = ss.getSheetByName(EXPENSE_REQUEST_SHEET);
+    if (!sheet) {
+      sheet = ss.insertSheet(EXPENSE_REQUEST_SHEET);
+      sheet.getRange(1, 1, 1, EXPENSE_REQUEST_HEADERS.length).setValues([EXPENSE_REQUEST_HEADERS]);
+    }
+    if (!headersMatch(sheet, EXPENSE_REQUEST_HEADERS)) return output({ ok: false, error: "Expense request headers do not match" });
+    appendRowOnce(sheet, data.row.concat(
+      [lineUserId, String(data.employeeId || ""), String(data.employeeName || ""), "確認待ち", "", ""]
+    ));
+    return output({ ok: true, saved: true, pending: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** lineUserIdがあれば本人の新しい申請、なければ承認待ちの古い申請を返す。権限はJARVISが確認する。 */
+function listExpenseRequests(ss, data) {
+  const sheet = ss.getSheetByName(EXPENSE_REQUEST_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return output({ ok: true, total: 0, requests: [] });
+  if (!headersMatch(sheet, EXPENSE_REQUEST_HEADERS)) return output({ ok: false, error: "Expense request headers do not match" });
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, EXPENSE_REQUEST_HEADERS.length).getDisplayValues();
+  const get = (row, name) => row[EXPENSE_REQUEST_HEADERS.indexOf(name)];
+  const own = String(data.lineUserId || "");
+  const matches = own
+    ? rows.filter(row => get(row, "申請者LINEユーザーID") === own).reverse()
+    : rows.filter(row => get(row, "状態") === "確認待ち");
+  return output({ ok: true, total: matches.length, requests: matches.slice(0, 5).map(row => ({
+    recordId: get(row, "経費ID"), date: get(row, "日付"), siteName: get(row, "現場名"), item: get(row, "項目"),
+    partner: get(row, "支払先"), gross: get(row, "税込金額"), applicant: get(row, "申請者"), status: get(row, "状態")
+  })) });
+}
+
+/** 管理者が申請を承認・却下する。承認時だけ「05 経費」へ1回だけ転記する。 */
+function reviewExpenseRequest(ss, data) {
+  const adminLineUserId = String(data.adminLineUserId || "");
+  const recordId = String(data.recordId || "");
+  if (!recordId || !["approve", "reject"].includes(data.decision)) return output({ ok: false, error: "Invalid review request" });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (!isActiveAdmin(ss, adminLineUserId)) return output({ ok: false, error: "Administrator authorization required" });
+    const sheet = ss.getSheetByName(EXPENSE_REQUEST_SHEET);
+    if (!sheet) return output({ ok: true, found: false });
+    if (!headersMatch(sheet, EXPENSE_REQUEST_HEADERS)) return output({ ok: false, error: "Expense request headers do not match" });
+    const rows = sheet.getDataRange().getValues();
+    const index = rows.findIndex((row, i) => i > 0 && String(row[0]) === recordId);
+    if (index < 0) return output({ ok: true, found: false });
+    const column = name => EXPENSE_REQUEST_HEADERS.indexOf(name);
+    const row = rows[index];
+    const current = String(row[column("状態")]);
+    if (current !== "確認待ち") return output({ ok: true, found: true, changed: false, status: current });
+
+    const approve = data.decision === "approve";
+    const status = approve ? "承認済み" : "却下";
+    const expected = FINANCIAL_HEADERS[EXPENSE_SHEET_NAME];
+    const target = ss.getSheetByName(EXPENSE_SHEET_NAME);
+    if (approve && (!target || !headersMatch(target, expected))) return output({ ok: false, error: "Financial sheet is unavailable" });
+    const audit = result => appendAuditEvent(ss, [
+      new Date(), adminLineUserId, approve ? "経費承認" : "経費却下", recordId,
+      String(row[column("申請者従業員ID")]), current, status, result
+    ]);
+    audit("開始");
+    // 転記後に中断しても状態は「確認待ち」のまま残り、やり直しても同じIDは二重に転記されない。
+    if (approve) appendRowOnce(target, row.slice(0, expected.length));
+    sheet.getRange(index + 1, column("状態") + 1, 1, 3).setValues([[status, adminLineUserId, new Date()]]);
+    audit("成功");
+    return output({ ok: true, found: true, changed: true, status: status });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function isActiveAdmin(ss, lineUserId) {
+  const sheet = ss.getSheetByName(LINE_SHEET);
+  if (!sheet || !/^U[0-9a-f]{32}$/i.test(lineUserId)) return false;
+  const values = sheet.getDataRange().getValues();
+  const headers = (values[0] || []).map(v => String(v).trim());
+  const [line, role, status] = ["LINEユーザーID", "権限", "状態"].map(name => headers.indexOf(name));
+  if ([line, role, status].some(v => v < 0)) return false;
+  return values.slice(1).some(row => String(row[line]).trim() === lineUserId &&
+    String(row[role]).trim() === "管理者" && String(row[status]).trim() === "有効");
 }
 
 function output(data) {
