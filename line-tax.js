@@ -3,7 +3,7 @@
 // Tax settings, deadlines and a rough consumption tax figure in LINE, for
 // administrators. No AI is used, and nothing is filed or paid.
 const crypto = require("node:crypto");
-const { callJarvis, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
 const { yen } = require("./line-summary");
 
 const DRAFT_TTL_MS = 30 * 60 * 1000;
@@ -96,7 +96,7 @@ async function save(draft, userId) {
   if (status === 403) return ADMIN_ONLY;
   if (!result?.saved) {
     // The setting ID stays the same, so trying again cannot save it twice.
-    return { text: "税務設定の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。", choices: [SAVE, CANCEL] };
+    return notConfirmed("税務設定の登録", status, [SAVE, CANCEL]);
   }
   if (drafts.get(userId) === draft) drafts.delete(userId);
   return { text: `税務設定を登録しました。\n\n${showSettings(draft.entry)}`, choices: CHOICES };

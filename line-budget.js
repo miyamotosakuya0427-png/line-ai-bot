@@ -2,7 +2,7 @@
 
 // Budgets for each site in LINE, for administrators. No AI is used.
 const crypto = require("node:crypto");
-const { callJarvis, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
 const { parseAmount } = require("./draft-dates");
 const { yen } = require("./line-summary");
 
@@ -66,7 +66,7 @@ async function save(draft, userId) {
   if (status === 403) return ADMIN_ONLY;
   if (!result?.saved) {
     // The budget ID stays the same, so trying again cannot save it twice.
-    return { text: "予算の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。二重には登録されません。", choices: ["予算を登録", "予算をやめる"] };
+    return notConfirmed("予算の登録", status, ["予算を登録", "予算をやめる"]);
   }
   if (drafts.get(userId) === draft) drafts.delete(userId);
   const { siteName, amountYen } = draft.entry;
