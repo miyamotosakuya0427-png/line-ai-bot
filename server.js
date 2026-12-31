@@ -4,7 +4,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
 const chatForms = [
-  require("./line-guide"), require("./line-summary"), require("./line-attendance"),
+  require("./line-check"), require("./line-guide"), require("./line-summary"), require("./line-attendance"),
   require("./line-site-profit"), require("./line-receivables"), require("./line-budget"), require("./line-tax"),
   require("./line-daily-report"), require("./line-finance")
 ];
