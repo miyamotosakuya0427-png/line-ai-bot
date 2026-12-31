@@ -61,22 +61,27 @@ function summarizeAttendance(reports) {
   };
 }
 
-async function readMonthlyAttendance({ input, callSheets }) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input?.month || "")) throw fail(400, "Invalid month");
-  const link = await requireLink(input.lineUserId, callSheets);
-  if (!link.isAdmin && !link.employeeId) throw fail(403, "従業員情報を確認できません");
-  const rows = await readAllRows((range) => callSheets("readRows", range), DAILY_REPORT_SHEET);
-  const { people, sites, skipped } = summarizeAttendance(readDailyReports(rows).filter((report) =>
-    report.workDate.startsWith(input.month) && (link.isAdmin || report.employeeId === link.employeeId)));
-  if (!link.isAdmin) return { ok: true, scope: "own", month: input.month, skipped, person: people[0] || null };
+function summarizeCompanyAttendance(month, rows) {
+  const { people, sites, skipped } = summarizeAttendance(readDailyReports(rows).filter((report) => report.workDate.startsWith(month)));
   return {
-    ok: true, scope: "company", month: input.month, sites,
+    sites,
     // A row without a readable date could belong to any month.
     skipped: skipped + countUnreadableReports(rows),
     people: people.map(({ name, days, minutes }) => ({
       name, minutes, dayCount: days.length, overlappingDays: days.filter((day) => day.overlapping).length
     }))
   };
+}
+
+async function readMonthlyAttendance({ input, callSheets }) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input?.month || "")) throw fail(400, "Invalid month");
+  const link = await requireLink(input.lineUserId, callSheets);
+  if (!link.isAdmin && !link.employeeId) throw fail(403, "従業員情報を確認できません");
+  const rows = await readAllRows((range) => callSheets("readRows", range), DAILY_REPORT_SHEET);
+  if (link.isAdmin) return { ok: true, scope: "company", month: input.month, ...summarizeCompanyAttendance(input.month, rows) };
+  const { people, skipped } = summarizeAttendance(readDailyReports(rows).filter((report) =>
+    report.workDate.startsWith(input.month) && report.employeeId === link.employeeId));
+  return { ok: true, scope: "own", month: input.month, skipped, person: people[0] || null };
 }
 
 // People who can report in LINE but have no report for the date.
@@ -97,4 +102,4 @@ async function listMissingReports({ input, callSheets }) {
   return { ok: true, date: input.date, expected: expected.size, missing: missing.map(([, name]) => name) };
 }
 
-module.exports = { workingTime, readMonthlyAttendance, listMissingReports, summarizeAttendance };
+module.exports = { workingTime, readMonthlyAttendance, listMissingReports, summarizeCompanyAttendance };

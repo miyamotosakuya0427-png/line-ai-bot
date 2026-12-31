@@ -31,7 +31,7 @@ function divide(amount, weights) {
   });
 }
 
-function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employeeRows }) {
+function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES }) {
   const { records, sales, expenses, siteLabel } = readFinancialRecords({ salesRows, expenseRows, includeSiteNames: true });
   const rates = readDayRates(employeeRows);
   const sites = new Map();
@@ -67,7 +67,7 @@ function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employ
   const sum = (key) => list.reduce((total, item) => total + item[key], 0);
   return {
     total: { salesYen: sum("salesYen"), expenseYen: sum("expenseYen"), laborYen: sum("laborYen"), profitYen: sum("profitYen") },
-    sites: list.slice(0, MAX_SITES), siteCount: list.length,
+    sites: list.slice(0, maxSites), siteCount: list.length,
     daysWithoutRate, peopleWithoutReport, possibleDoubleYen,
     // Rows without a readable date could belong to any month.
     skipped: { sales: sales.skipped, expenses: expenses.skipped, reports: monthReports.length - reports.length + countUnreadableReports(reportRows) }

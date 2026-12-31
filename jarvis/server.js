@@ -15,6 +15,7 @@ const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialS
 const { readAllRows } = require("./core/sheet-rows");
 const { readMonthlyAttendance, listMissingReports } = require("./core/attendance");
 const { readSiteProfit } = require("./core/site-profit");
+const { readMonthlyReview } = require("./core/monthly-review");
 const { saveReport, listReports, changeReport } = require("./core/daily-report-entry");
 const { saveLineFinanceEntry, listLineExpenseRequests, reviewLineExpenseRequest, summarizeMonth } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
@@ -610,6 +611,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!linkId || linkId.length>100 || !["approve","reject"].includes(decision)) return json(res,400,{ok:false,error:"Invalid review request"});
         const result=await callSheets("reviewLineLink",{adminLineUserId:identity.lineUserId,linkId,decision});
         return json(res,200,{ok:true,linkId:result.linkId,status:result.status});
+      }
+      // Labour cost can reveal a person's pay, so the general API token is not enough.
+      if (url.pathname==="/v1/company/monthly") {
+        if (req.method!=="GET") return json(res,405,{ok:false,error:"Method Not Allowed"},{Allow:"GET"});
+        if (!isAuthorized(req,ownerToken)) return json(res,ownerToken?401:503,{ok:false,error:ownerToken?"Owner authentication required":"Owner authentication is not configured"},ownerToken?{"WWW-Authenticate":"Bearer"}:{});
+        try { return json(res,200,await readMonthlyReview({month:url.searchParams.get("month"),callSheets})); }
+        catch(error) { return json(res,error.statusCode||503,{ok:false,error:error.statusCode?error.message:"Company data is temporarily unavailable"}); }
       }
       const ownerApprovalRoute=url.pathname==="/v1/approvals" || /^\/v1\/approvals\/[0-9a-f-]{36}\/decision$/.test(url.pathname);
       const ownerContentApprovalRoute =
