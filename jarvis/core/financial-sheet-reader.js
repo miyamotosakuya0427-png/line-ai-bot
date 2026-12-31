@@ -10,6 +10,17 @@ const EXPENSE_HEADERS = ["経費ID","日付","現場ID","現場名","区分","�
 const INVOICE_HEADERS = ["請求ID","請求書番号","発行日","支払期限","現場ID","現場名","得意先","税抜金額","消費税","請求金額","入金済額","未入金額","状態","備考"];
 const PAYMENT_HEADERS = ["入金ID","入金日","請求ID","現場ID","現場名","得意先","入金額","入金方法","口座","備考"];
 
+// Sales sheets made before the tax column was added. Their rows get an empty tax cell,
+// so every reader sees the same columns and an unknown tax is never taken for 0.
+const TAX_COLUMN = SALES_HEADERS.indexOf("消費税");
+const OLD_SALES_HEADERS = SALES_HEADERS.filter((name) => name !== "消費税");
+function withTaxColumn(rows) {
+  const header = Array.isArray(rows?.[0]) ? rows[0].map((value) => String(value).trim()) : [];
+  while (header.length && !header.at(-1)) header.pop();
+  if (JSON.stringify(header) !== JSON.stringify(OLD_SALES_HEADERS)) return rows;
+  return [SALES_HEADERS, ...rows.slice(1).map((row) => [...row.slice(0, TAX_COLUMN), "", ...row.slice(TAX_COLUMN, OLD_SALES_HEADERS.length)])];
+}
+
 function parseDate(value) {
   const raw=String(value||"").trim();
   let match=/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(raw);
@@ -72,7 +83,8 @@ function createSiteLabeler(rows,includeSiteNames) {
   return label;
 }
 // Individual sales and expenses, and the function that names the site of a row.
-function readFinancialRecords({salesRows,expenseRows,includeSiteNames=false}) {
+function readFinancialRecords({salesRows:rawSalesRows,expenseRows,includeSiteNames=false}) {
+  const salesRows=withTaxColumn(rawSalesRows);
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
@@ -160,4 +172,4 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   };
 }
 
-module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod};
+module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};

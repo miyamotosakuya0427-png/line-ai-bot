@@ -73,6 +73,10 @@ test("a site name shared by several site IDs is pointed out, because its costs c
   await app.set("予算 A邸 100万円");
   await app.set("予算 B邸 100万円");
   const { text } = await app.say(ADMIN, "予算一覧");
-  assert.match(text, /・Ａ邸[^・]*⚠ 同じ名前の現場IDが複数あり/);
+  assert.match(text, /2件、算定保留1件/);
+  assert.match(text, /・Ａ邸 ⚠算定保留\n[^・]*計算できません\n ⚠ 同じ名前の現場IDが複数あり/);
+  assert.doesNotMatch(text.match(/・Ａ邸[^・]*/)[0], /残り\d|%/);
+  await app.set("予算 A邸 1万円");
+  assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・Ａ邸 ⚠予算超過\n[^・]*少なくとも10,000円の超過/);
   assert.equal(text.match(/現場IDが複数/g).length, 1);
 });

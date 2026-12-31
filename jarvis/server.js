@@ -70,6 +70,8 @@ async function readJson(req) {
   try { const v=JSON.parse(Buffer.concat(chunks).toString("utf8")); if (!v || typeof v!=="object" || Array.isArray(v)) throw Error(); return v; }
   catch { const e=new Error("Invalid JSON"); e.statusCode=400; throw e; }
 }
+// Numbered sheets hold pay, invoices, permissions and reports, and are written only by their own checked operations.
+function isManagedSheet(name) { return /^\s*\d{2}/.test(String(name).normalize("NFKC")); }
 function validSheetName(v) { return typeof v==="string" && v.length>0 && v.length<=100; }
 
 async function verifyLineIdToken(idToken, channelId, fetchImpl=fetch) {
@@ -642,7 +644,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
       const ownerContentApprovalRoute =
         (req.method==="GET" && url.pathname==="/v1/content/approvals") ||
         (req.method==="POST" && url.pathname.startsWith("/v1/content/videos/") && (url.pathname.endsWith("/review") || url.pathname.endsWith("/action-approval")));
-      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      const ownerSheetRoute=url.pathname==="/v1/sheets/read" || url.pathname==="/v1/sheets/append";
+      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !ownerSheetRoute && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
       if (req.method==="POST" && url.pathname==="/v1/company/ask") {
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
@@ -1026,17 +1029,21 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         const r=await callSheets("listSheets"); return json(res,200,{ok:true,sheets:r.sheets});
       }
+      // Any sheet can be named here, so the general API token is not enough.
+      if (ownerSheetRoute && !isAuthorized(req,ownerToken)) {
+        if (isAuthorized(req,token)) return json(res,403,{ok:false,error:"Owner authentication required"});
+        return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      }
       if (req.method==="GET" && url.pathname==="/v1/sheets/read") {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         const sheetName=url.searchParams.get("sheetName")||"", startRow=Number(url.searchParams.get("startRow")||1), numRows=Number(url.searchParams.get("numRows")||20);
         if (!validSheetName(sheetName) || !Number.isInteger(startRow) || startRow<1 || !Number.isInteger(numRows) || numRows<1 || numRows>100) return json(res,400,{ok:false,error:"Invalid read parameters"});
         const r=await callSheets("readRows",{sheetName,startRow,numRows}); return json(res,200,{ok:true,rows:r.rows});
       }
       if (req.method==="POST" && url.pathname==="/v1/sheets/append") {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const d=await readJson(req);
         if (!validSheetName(d.sheetName)||!Array.isArray(d.rows)||d.rows.length<1||d.rows.length>50||!d.rows.every(row=>Array.isArray(row)&&row.length>=1&&row.length<=20&&row.every(v=>["string","number","boolean"].includes(typeof v)||v===null))) return json(res,400,{ok:false,error:"Invalid append payload"});
+        if (isManagedSheet(d.sheetName)) return json(res,403,{ok:false,error:"This sheet can only be changed by its own operation"});
         const r=await callSheets("appendRows",{sheetName:d.sheetName,rows:d.rows}); return json(res,200,{ok:true,appended:r.appended});
       }
       if (req.method==="POST" && url.pathname==="/v1/command") {

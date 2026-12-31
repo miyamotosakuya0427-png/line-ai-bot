@@ -44,6 +44,8 @@ function makeSheet(rows) {
     }),
     getMaxRows: () => maxRows,
     insertRowsAfter: (row, count) => { maxRows += count; },
+    insertColumnAfter: (column) => { for (const row of rows) row.splice(column, 0, ""); },
+    copyTo: (ss) => ({ setName: (name) => ss.insertSheet(name).rows.push(...rows.map((row) => row.slice())) }),
     deleteRow: (row) => { rows.splice(row - 1, 1); maxRows--; },
     getRange(row, column, height = 1, width = 1) {
       if (row + height - 1 > maxRows) throw new Error("The coordinates of the range are outside the dimensions of the sheet.");

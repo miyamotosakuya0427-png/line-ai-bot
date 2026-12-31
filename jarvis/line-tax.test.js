@@ -88,3 +88,43 @@ test("the closing day is not taken from the start of a period", async (t) => {
   assert.match((await app.say(ADMIN, "税務設定 決算日2月28日 本則 年2回")).text, /月末の場合は「2月末」/);
   assert.doesNotMatch((await app.say(ADMIN, "税務設定 決算日2月末 本則 年2回")).text, /月末の場合は/);
 });
+
+test("rows whose amounts may be wrong are shown apart from the estimate", async (t) => {
+  const row = (id, item, net, tax, gross) => [id, current.start, "", "A邸", "", item, net, tax, gross, "", "", ""];
+  const app = await start(t, [row("S1", "ア", 1000, 100, 1100), row("S1", "イ", 2000, 200, 2200), row("S2", "ウ", 3000, 300, 9999), row("S3", "エ", 4000, "", 4400)]);
+  await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
+  const { text } = await app.say(ADMIN, "消費税の試算");
+  assert.match(text, /売上の消費税:1,000円/, "they stay in the total");
+  assert.match(text, /同じIDが2回以上ある行:1件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*要確認の分:売上900円、経費0円/);
+});
+
+test("a sales sheet without a tax column can be read, and gets the column only by hand", async (t) => {
+  const app = await start(t);
+  const old = [SALES_HEADERS.filter((name) => name !== "消費税"), ["S1", current.start, "", "A邸", "B建設", "工事", 1000, 1100, "R1", "メモ", ""]];
+  app.sheets["04 売上"].rows.splice(0, Infinity, ...old.map((row) => [...row]));
+  await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
+  const before = (await app.say(ADMIN, "消費税の試算")).text;
+  assert.match(before, /売上の消費税:100円[\s\S]*差から計算した行:1件/);
+  const summary = () => app.callScript({ action: "monthlySummary", month: current.start.slice(0, 7), adminLineUserId: ADMIN }).sales;
+  assert.deepEqual([summary().net, summary().gross], [1000, 1100]);
+  assert.equal(app.callScript({ action: "appendFinancialRecord", sheetName: "04 売上", row: ["S2", "", "", "", "", "", 1, 0, 1, "", "", ""] }).ok, false);
+
+  assert.match(app.runScript("previewSalesTaxColumn"), /ありません/);
+  assert.deepEqual(app.sheets["04 売上"].rows, old, "looking changes nothing");
+  app.runScript("addSalesTaxColumn");
+  assert.deepEqual(app.sheets["04 売上"].rows, [[...SALES_HEADERS], ["S1", current.start, "", "A邸", "B建設", "工事", 1000, "", 1100, "R1", "メモ", ""]]);
+  const copies = Object.keys(app.sheets).filter((name) => name.startsWith("売上の控え"));
+  assert.equal(copies.length, 1);
+  assert.deepEqual(app.sheets[copies[0]].rows, old);
+  app.runScript("addSalesTaxColumn");
+  assert.equal(app.sheets["04 売上"].rows[0].length, SALES_HEADERS.length, "only one column is added");
+  assert.equal((await app.say(ADMIN, "消費税の試算")).text, before);
+  assert.equal(app.callScript({ action: "addSalesTaxColumn" }).ok, false, "not callable from outside");
+
+  app.sheets["04 売上"].rows[0][7] = "";
+  assert.match(app.runScript("previewSalesTaxColumn"), /途中で止まっています/);
+  app.runScript("addSalesTaxColumn");
+  assert.deepEqual(app.sheets["04 売上"].rows[0], [...SALES_HEADERS]);
+  app.sheets["04 売上"].rows[0][3] = "別の見出し";
+  assert.throws(() => app.runScript("addSalesTaxColumn"), /変更しません/);
+});

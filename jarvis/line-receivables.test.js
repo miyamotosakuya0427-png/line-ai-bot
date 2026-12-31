@@ -180,3 +180,39 @@ test("the invoice's received amount, balance and status are written in one step"
   await app.say(ADMIN, "入金を登録");
   assert.equal(JSON.stringify(app.sheets["09 請求"].writes.slice(before)), JSON.stringify([[[100, 1099900, "一部入金"]]]));
 });
+
+test("a payment cut off in a sheet that totals received amounts by formula is completed by sending it again", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  app.sheets["09 請求"].formulas["2,11"] = "=SUMIF('10 入金'!C:C,A2,'10 入金'!G:G)";
+  const [invoiceId] = app.invoices()[0];
+  const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0 };
+  assert.equal(app.callScript(payment).saved, true);
+  // Cut off after the payment was added: only the formula has followed.
+  const cutOff = () => app.invoices()[0].splice(10, 3, 100, 1100000, "未入金");
+  cutOff();
+  for (const change of [{ amountYen: 200 }, { date: day(-1) }, { invoiceId: "I-OTHER" }]) {
+    if (change.invoiceId) app.sheets["09 請求"].rows.push([change.invoiceId, "", day(-1), day(9), "", "", "C建設", 1000, 0, 1000, 0, 1000, "未入金", ""]);
+    const { saved, reason } = app.callScript({ ...payment, ...change });
+    assert.deepEqual([saved, reason], [false, "conflict"]);
+  }
+  assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1100000, "未入金"], "a different payment repairs nothing");
+  assert.deepEqual(app.invoices()[1].slice(10, 13), [0, 1000, "未入金"]);
+  assert.equal(app.callScript(payment).duplicate, true);
+  assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1099900, "一部入金"]);
+  assert.equal(app.payments().length, 1);
+  // When the received amount and the payment sheet disagree, nothing is guessed.
+  app.invoices()[0].splice(10, 3, 300, 1100000, "未入金");
+  app.callScript(payment);
+  assert.deepEqual(app.invoices()[0].slice(10, 13), [300, 1100000, "未入金"]);
+});
+
+test("invoices with a repeated ID or a balance that does not add up are left out of the total and reported", async (t) => {
+  const row = (id, amount, received, outstanding) => [id, "", day(-60), day(5), "", "", "得意先" + id, "", "", amount, received, outstanding, "", ""];
+  const app = await start(t, { "09 請求": [[...INVOICE_HEADERS],
+    row("I-1", 1000, 400, 600), row("I-2", 500, 0, 500), row("I-2", 500, 0, 500), row("I-3", 700, 0, 900), row("I-4", 50, 0, 50), row("I-4", "不明", 0, 1)] });
+  const { text, choices } = await app.say(ADMIN, "未入金");
+  assert.match(text, /未入金:1件 600円[\s\S]*金額を読めず、入っていない請求:1件[\s\S]*合計に入れていない請求:4件/);
+  assert.equal(choices.length, 1);
+  assert.match((await app.say(ADMIN, "入金する請求 I-3")).text, /シートの確認が必要/);
+});
