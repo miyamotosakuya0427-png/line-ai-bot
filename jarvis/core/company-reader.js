@@ -1,4 +1,5 @@
 "use strict";
+const { parseDate } = require("./financial-sheet-reader");
 
 const EMPLOYEE_SHEET = "01 従業員";
 const DAILY_REPORT_SHEET = "03 日報";
@@ -30,23 +31,37 @@ function readEmployees(rows) {
   })).filter(row => row.employeeId && row.name);
 }
 
+// Sheets may display 2026/12/31 and 8:00 for what was saved as 2026-12-31 and 08:00.
+function displayedDate(value) {
+  return parseDate(String(value ?? "").trim().split(/[T\s]/)[0]) || "";
+}
+function displayedTime(value) {
+  const text = String(value ?? "").trim();
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(text);
+  return match ? match[1].padStart(2, "0") + ":" + match[2] : text;
+}
+
+function countUnreadableReports(rows) {
+  return normalizeRows(rows, DAILY_REPORT_HEADERS, DAILY_REPORT_SHEET).length - readDailyReports(rows).length;
+}
+
 function readDailyReports(rows) {
   return normalizeRows(rows, DAILY_REPORT_HEADERS, DAILY_REPORT_SHEET).map(row => ({
     reportId: String(row[0] ?? "").trim(),
     recordedAt: String(row[1] ?? "").trim(),
-    workDate: String(row[2] ?? "").trim().slice(0, 10),
+    workDate: displayedDate(row[2]),
     employeeId: String(row[3] ?? "").trim(),
     employeeName: String(row[4] ?? "").trim(),
     siteName: String(row[5] ?? "").trim(),
     workDetails: String(row[6] ?? "").trim(),
-    startTime: String(row[7] ?? "").trim(),
-    endTime: String(row[8] ?? "").trim(),
+    startTime: displayedTime(row[7]),
+    endTime: displayedTime(row[8]),
     breakMinutes: Number(row[9] ?? 0),
     workerCount: Number(row[10] ?? 0),
     equipment: String(row[11] ?? "").trim(),
     materials: String(row[12] ?? "").trim(),
     notes: String(row[13] ?? "").trim()
-  })).filter(row => row.reportId && /^\d{4}-\d{2}-\d{2}$/.test(row.workDate));
+  })).filter(row => row.reportId && row.workDate);
 }
 
 function buildCompanyOverview({ employeeRows, dailyReportRows }) {
@@ -55,9 +70,9 @@ function buildCompanyOverview({ employeeRows, dailyReportRows }) {
   return {
     employeeSheetFound: true,
     activeEmployeeCount: employees.filter(row => row.status === "有効").length,
-    employeeCountSampled: employees.length,
+    employeeCount: employees.length,
     dailyReportSheetFound: true,
-    dailyReportCountSampled: reports.length,
+    dailyReportCount: reports.length,
     latestWorkDate: reports[0]?.workDate || null,
     recentDailyReports: reports.slice(0, 5)
   };
@@ -95,4 +110,4 @@ function filterDailyReports(reports, { from, to, limit = 20 } = {}) {
     .slice(0, limit);
 }
 
-module.exports = { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, EMPLOYEE_HEADERS, DAILY_REPORT_HEADERS, readEmployees, readDailyReports, buildCompanyOverview, filterDailyReports };
+module.exports = { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, EMPLOYEE_HEADERS, DAILY_REPORT_HEADERS, readEmployees, readDailyReports, countUnreadableReports, buildCompanyOverview, filterDailyReports };

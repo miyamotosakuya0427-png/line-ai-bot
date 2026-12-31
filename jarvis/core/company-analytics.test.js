@@ -13,6 +13,7 @@ test("aggregates daily reports by site, equipment, workers and estimated person-
 });
 test("ignores malformed times and bounds output to top ten",()=>{
  const reports=Array.from({length:12},(_,i)=>({workDate:"2026-11-15",siteName:"現場"+i,workerCount:1,startTime:"bad",endTime:"17:00",breakMinutes:0,equipment:""}));
- const result=buildDailyReportAnalytics(reports);assert.equal(result.estimatedPersonHours,0);assert.equal(result.topSites.length,10);assert.ok(result.dataScope.includes("99件"));
+ const result=buildDailyReportAnalytics(reports);assert.equal(result.estimatedPersonHours,0);assert.equal(result.topSites.length,10);assert.match(result.dataScope,/全件/);
+ assert.match(buildDailyReportAnalytics(reports,{skippedRows:2}).dataScope,/2行は含みません/);
 });
 test("rejects non-array input",()=>assert.throws(()=>buildDailyReportAnalytics(null),/array/));

@@ -15,14 +15,13 @@ test("calculates revenue, expenses, profit and margin without mixing projects",(
  assert.equal(result.byProject.find(x=>x.name==="岡山現場").profitYen,170000);
 });
 
-test("rejects invalid dates, negative values, decimals, unknown kinds and oversized collections",()=>{
+test("rejects invalid dates, decimals, unknown kinds and oversized collections",()=>{
  for(const row of [
   {kind:"revenue",date:"2026-02-30",amountYen:1},
-  {kind:"expense",date:"2026-11-01",amountYen:-1},
   {kind:"expense",date:"2026-11-01",amountYen:1.5},
   {kind:"salary",date:"2026-11-01",amountYen:1}
  ]) assert.throws(()=>normalizeFinancialRecords([row]));
- assert.throws(()=>normalizeFinancialRecords(Array.from({length:1001},()=>({kind:"revenue",date:"2026-11-01",amountYen:1}))));
+ assert.throws(()=>normalizeFinancialRecords(Array.from({length:100_001},()=>({kind:"revenue",date:"2026-11-01",amountYen:1}))));
 });
 
 test("excludes unapproved personal and free-text fields from normalized output",()=>{

@@ -1,6 +1,6 @@
 "use strict";
 
-const MAX_RECORDS = 1000;
+const MAX_RECORDS = 100_000;
 const VALID_KINDS = new Set(["revenue", "expense"]);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -17,7 +17,7 @@ function normalizeFinancialRecords(records) {
     if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid financial record at index " + index);
     if (!VALID_KINDS.has(row.kind)) throw new Error("Invalid financial record kind at index " + index);
     if (!validDate(row.date)) throw new Error("Invalid financial record date at index " + index);
-    if (!Number.isSafeInteger(row.amountYen) || row.amountYen < 0) throw new Error("Invalid financial record amount at index " + index);
+    if (!Number.isSafeInteger(row.amountYen)) throw new Error("Invalid financial record amount at index " + index);
     const project = typeof row.project === "string" ? row.project.trim().slice(0,100) : "";
     const category = typeof row.category === "string" ? row.category.trim().slice(0,80) : "";
     return { kind: row.kind, date: row.date, project: project || "現場未設定", category: category || "区分未設定", amountYen: row.amountYen };
@@ -48,7 +48,8 @@ function summarizeFinancialRecords(records) {
     expenseYen,
     profitYen,
     profitMargin: revenueYen > 0 ? Math.round((profitYen/revenueYen)*1000)/10 : null,
-    byMonth: sorted("month"),
+    // The latest 12 months, newest first.
+    byMonth: [...groups.values()].filter(x=>x.type==="month").sort((a,b)=>b.name.localeCompare(a.name)).slice(0,12).map(x=>({...x,profitYen:x.revenueYen-x.expenseYen})),
     byProject: sorted("project"),
     byCategory: sorted("category"),
     accountingNote: "登録された売上・経費レコードの単純集計です。請求額・入金額・未収金、税区分、原価配賦、未登録費用を補正した会計利益ではありません。"

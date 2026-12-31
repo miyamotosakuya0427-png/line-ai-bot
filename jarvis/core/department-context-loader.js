@@ -1,6 +1,7 @@
 "use strict";
 
-const {readEmployees,readDailyReports}=require("./company-reader");
+const {readAllRows}=require("./sheet-rows");
+const {readEmployees,readDailyReports,countUnreadableReports}=require("./company-reader");
 const {buildDailyReportAnalytics}=require("./company-analytics");
 const {readFinancialSheets,readReceivablesSheets}=require("./financial-sheet-reader");
 
@@ -12,7 +13,6 @@ const SHEETS=Object.freeze({
   invoices:"09 請求",
   payments:"10 入金"
 });
-const MAX_ROWS=100;
 const SUPPORTED_CONTEXT_DEPARTMENTS=new Set(["hr","construction","jarvis","management","tax"]);
 function japanDate(date){
   const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date);
@@ -29,24 +29,26 @@ function createDepartmentContextLoader({sheetsUrl="",sheetsToken="",fetchImpl=fe
     }
   }
   async function readSheet(sheetName){
-    if(!configured){const error=new Error("Google Sheets integration is not configured");error.code="SHEETS_NOT_CONFIGURED";throw error;}
     if(!Object.values(SHEETS).includes(sheetName))throw new Error("Sheet is not allowlisted");
+    return readAllRows(readRows,sheetName);
+  }
+  async function readRows(range){
+    if(!configured){const error=new Error("Google Sheets integration is not configured");error.code="SHEETS_NOT_CONFIGURED";throw error;}
     assertEndpoint();
     const response=await fetchImpl(sheetsUrl,{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({token:sheetsToken,action:"readRows",sheetName,startRow:1,numRows:MAX_ROWS}),
+      body:JSON.stringify({token:sheetsToken,action:"readRows",...range}),
       signal:AbortSignal.timeout(12000)
     });
     if(!response.ok){const error=new Error("Google Sheets request failed");error.code="SHEETS_REQUEST_FAILED";throw error;}
     const result=await response.json();
-    if(!result||result.ok!==true||!Array.isArray(result.rows)){const error=new Error("Google Sheets returned invalid rows");error.code="SHEETS_INVALID_RESPONSE";throw error;}
-    if(result.rows.length>MAX_ROWS)throw new Error("Google Sheets sample limit exceeded");
-    return result.rows;
+    if(!result||result.ok!==true){const error=new Error("Google Sheets returned invalid rows");error.code="SHEETS_INVALID_RESPONSE";throw error;}
+    return result;
   }
   async function safeRead(sheetName,parser){
-    try{return {status:"available",data:parser(await readSheet(sheetName)),source:sheetName,sampleLimit:MAX_ROWS-1};}
-    catch(error){return {status:"unavailable",source:sheetName,reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED",sampleLimit:MAX_ROWS-1};}
+    try{return {status:"available",data:parser(await readSheet(sheetName)),source:sheetName};}
+    catch(error){return {status:"unavailable",source:sheetName,reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED"};}
   }
   async function load(departmentId){
     const generatedAt=clock().toISOString();
@@ -61,25 +63,25 @@ function createDepartmentContextLoader({sheetsUrl="",sheetsToken="",fetchImpl=fe
       return {generatedAt,status:employees.status==="available"?"available":"partial",employees};
     }
     if(departmentId==="construction"){
-      const reports=await safeRead(SHEETS.dailyReports,rows=>buildDailyReportAnalytics(readDailyReports(rows).map(({employeeId,employeeName,notes,...safe})=>safe)));
+      const reports=await safeRead(SHEETS.dailyReports,rows=>buildDailyReportAnalytics(readDailyReports(rows).map(({employeeId,employeeName,notes,...safe})=>safe),{skippedRows:countUnreadableReports(rows)}));
       return {generatedAt,status:reports.status==="available"?"available":"unavailable",dailyReports:reports,privacy:"従業員名・従業員ID・連絡事項はAIに渡していません。"};
     }
     if(["jarvis","management","tax"].includes(departmentId)){
       const [salesExpenses,invoices]=await Promise.all([
         (async()=>{try{
           const [salesRows,expenseRows]=await Promise.all([readSheet(SHEETS.sales),readSheet(SHEETS.expenses)]);
-          return {status:"available",data:readFinancialSheets({salesRows,expenseRows}),sources:[SHEETS.sales,SHEETS.expenses],sampleLimit:MAX_ROWS-1};
-        }catch(error){return {status:"unavailable",reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED",sources:[SHEETS.sales,SHEETS.expenses],sampleLimit:MAX_ROWS-1};}})(),
+          return {status:"available",data:readFinancialSheets({salesRows,expenseRows}),sources:[SHEETS.sales,SHEETS.expenses]};
+        }catch(error){return {status:"unavailable",reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED",sources:[SHEETS.sales,SHEETS.expenses]};}})(),
         (async()=>{try{
           const [invoiceRows,paymentRows]=await Promise.all([readSheet(SHEETS.invoices),readSheet(SHEETS.payments)]);
-          return {status:"available",data:readReceivablesSheets({invoiceRows,paymentRows,asOfDate:japanDate(clock())}),sources:[SHEETS.invoices,SHEETS.payments],sampleLimit:MAX_ROWS-1};
-        }catch(error){return {status:"unavailable",reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED",sources:[SHEETS.invoices,SHEETS.payments],sampleLimit:MAX_ROWS-1};}})()
+          return {status:"available",data:readReceivablesSheets({invoiceRows,paymentRows,asOfDate:japanDate(clock())}),sources:[SHEETS.invoices,SHEETS.payments]};
+        }catch(error){return {status:"unavailable",reason:typeof error.code==="string"?error.code:"DATA_VALIDATION_FAILED",sources:[SHEETS.invoices,SHEETS.payments]};}})()
       ]);
       return {generatedAt,status:salesExpenses.status==="available"||invoices.status==="available"?"partial":"unavailable",financial:salesExpenses,receivables:invoices,
-        warning:"各タブ最大99件のサンプルです。全件集計・税務上の確定利益ではありません。列見出しが一致しない場合は集計を停止します。"};
+        warning:"各タブの登録済み全件の集計です。税務上の確定利益ではありません。列見出しが一致しない場合は集計を停止します。"};
     }
     return {generatedAt,status:"not_available_for_department",note:"この部署用の承認済み読み取りデータアダプターはまだありません。実データを参照していません。"};
   }
   return {load,configured,supports:departmentId=>SUPPORTED_CONTEXT_DEPARTMENTS.has(departmentId),sheets:Object.freeze({...SHEETS})};
 }
-module.exports={SHEETS,MAX_ROWS,SUPPORTED_CONTEXT_DEPARTMENTS,japanDate,createDepartmentContextLoader};
+module.exports={SHEETS,SUPPORTED_CONTEXT_DEPARTMENTS,japanDate,createDepartmentContextLoader};
