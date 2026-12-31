@@ -232,7 +232,9 @@ test("different sites are never added together because their names look alike", 
     extra: { "01 従業員": [["従業員ID", "氏名", "LINE表示名", "職種", "役職", "単価", "電話番号", "入社日", "登録日", "状態", "備考"]] }
   });
   const { text } = await ask(ADMIN);
-  for (const line of [`・${long}北\n 売上9,000円`, `・${long}南\n 売上8,000円`, "・A邸（S-1）\n 売上700円", "・A邸（S-2）\n 売上60円", " 売上5円"]) assert.ok(text.includes(line), line);
+  for (const line of [`・${long}北\n 売上9,000円`, `・${long}南\n 売上8,000円`, "・A邸（S-1）\n 売上700円", "・A邸（S-2）\n 売上60円", "・A邸（S-1）〔2〕\n 売上5円"]) assert.ok(text.includes(line), line);
+  const names = text.match(/^・.+$/gm);
+  assert.deepEqual([names.length, new Set(names).size], [5, 5], "every name shown is different");
   const profitText = (await profit.handleCommand("今月の収支", ADMIN, NOW)).text;
   for (const amount of ["9,000", "8,000", "700", "60", "5"]) assert.ok(profitText.includes(`\n 差引${amount}円`), amount);
 });
