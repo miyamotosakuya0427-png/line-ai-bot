@@ -82,38 +82,55 @@ function createSiteLabeler(rows,includeSiteNames) {
   label.isAmbiguous=name=>idsByName.get(plain(name))?.size>1;
   return label;
 }
+const ENTRY_COLUMNS={
+  sales:{sheet:SALES_SHEET,headers:SALES_HEADERS,id:"売上ID",net:"税抜売上",gross:"税込売上",item:"内容",partner:"得意先"},
+  expense:{sheet:EXPENSE_SHEET,headers:EXPENSE_HEADERS,id:"経費ID",net:"税抜金額",gross:"税込金額",item:"項目",partner:"支払先"}
+};
+// Every filled row with its row number in the sheet and whether it counts in the totals.
+// As in the tax check, a repeated ID or amounts that do not add up are "held".
+function readFinancialRows(rawRows,kind) {
+  const {sheet,headers,id,net,gross,item,partner}=ENTRY_COLUMNS[kind];
+  const rows=kind==="sales"?withTaxColumn(rawRows):rawRows;
+  if (!Array.isArray(rows)) throw new Error("Financial sheet rows are required");
+  const map=indexHeaders(rows[0],headers,sheet);
+  const text=(row,name)=>String(cell(row,map,name)).trim();
+  const rowsById=new Map();
+  rows.forEach((row,index)=>{
+    const value=index?text(row,id):"";
+    if (value) rowsById.set(value,[...(rowsById.get(value)||[]),index+1]);
+  });
+  return rows.map((row,index)=>({row,rowNumber:index+1})).slice(1).filter(({row})=>row.some(value=>String(value??"").trim())).map(({row,rowNumber})=>{
+    const date=parseDate(cell(row,map,"日付"));
+    const amountYen=parseSignedYen(cell(row,map,net)), taxYen=parseSignedYen(cell(row,map,"消費税")), grossYen=parseSignedYen(cell(row,map,gross));
+    const sameIdRows=(rowsById.get(text(row,id))||[]).filter(number=>number!==rowNumber);
+    const amountMismatch=amountYen!==null&&taxYen!==null&&grossYen!==null&&amountYen+taxYen!==grossYen;
+    const status=!date||amountYen===null||grossYen===null?"unreadable":sameIdRows.length||amountMismatch?"held":"ok";
+    return {row,rowNumber,date,amountYen,taxYen,grossYen,siteName:text(row,"現場名"),item:text(row,item),partner:text(row,partner),sameIdRows,amountMismatch,status};
+  });
+}
 // Individual sales and expenses, and the function that names the site of a row.
 function readFinancialRecords({salesRows:rawSalesRows,expenseRows,includeSiteNames=false}) {
   const salesRows=withTaxColumn(rawSalesRows);
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
-  // As in the tax check: a repeated ID or amounts that do not add up stay out of the totals.
   const records=[], held=[];
   const siteOf=(row,map)=>({id:String(cell(row,map,"現場ID")).trim(),name:String(cell(row,map,"現場名")).trim()});
   const siteLabel=createSiteLabeler([
     ...salesRows.slice(1).map(row=>siteOf(row,salesMap)),...expenseRows.slice(1).map(row=>siteOf(row,expenseMap))
   ],includeSiteNames);
   // One unreadable row must not hide the whole total, so it is counted instead.
-  const readKind=(rows,map,{kind,id,net,gross,category})=>{
-    const idOf=row=>String(cell(row,map,id)).trim();
-    const idCount=new Map();
-    for (const row of rows.slice(1)) idCount.set(idOf(row),(idCount.get(idOf(row))||0)+1);
-    const filled=rows.slice(1).filter(row=>row.some(value=>String(value??"").trim()));
-    let count=0,heldCount=0;
-    for (const row of filled) {
-      const date=parseDate(cell(row,map,"日付"));
-      const amountYen=parseSignedYen(cell(row,map,net));
-      const grossYen=parseSignedYen(cell(row,map,gross)), taxYen=parseSignedYen(cell(row,map,"消費税"));
-      if (!date||amountYen===null||grossYen===null) continue;
-      const isHeld=(idOf(row)&&idCount.get(idOf(row))>1)||(taxYen!==null&&amountYen+taxYen!==grossYen);
-      (isHeld?held:records).push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen,isLabor:kind==="expense"&&LABOR.test(category(row)+" "+cell(row,map,"項目"))});
-      if (isHeld) heldCount++; else count++;
+  const readKind=(rows,map,{kind,entry,category})=>{
+    const all=readFinancialRows(rows,entry);
+    for (const {status,date,amountYen,row} of all) {
+      if (status==="unreadable") continue;
+      (status==="held"?held:records).push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen,isLabor:kind==="expense"&&LABOR.test(category(row)+" "+cell(row,map,"項目"))});
     }
-    return {count,held:heldCount,skipped:filled.length-count-heldCount};
+    const count=name=>all.filter(({status})=>status===name).length;
+    return {count:count("ok"),held:count("held"),skipped:count("unreadable")};
   };
-  const sales=readKind(salesRows,salesMap,{kind:"revenue",id:"売上ID",net:"税抜売上",gross:"税込売上",category:()=>"工事売上"});
-  const expenses=readKind(expenseRows,expenseMap,{kind:"expense",id:"経費ID",net:"税抜金額",gross:"税込金額",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
+  const sales=readKind(salesRows,salesMap,{kind:"revenue",entry:"sales",category:()=>"工事売上"});
+  const expenses=readKind(expenseRows,expenseMap,{kind:"expense",entry:"expense",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
   return {records,held,sales,expenses,siteLabel};
 }
 function readFinancialSheets(input) {
@@ -192,4 +209,4 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   };
 }
 
-module.exports={isSoundInvoice,SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};
+module.exports={readFinancialRows,isSoundInvoice,SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};

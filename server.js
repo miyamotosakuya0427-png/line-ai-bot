@@ -7,6 +7,7 @@ const { wakeJarvis, wakeIfIdle } = require("./jarvis-client");
 const chatForms = [
   require("./line-check"), require("./line-guide"), require("./line-summary"), require("./line-attendance"),
   require("./line-site-profit"), require("./line-receivables"), require("./line-budget"), require("./line-tax"),
+  require("./line-finance-list"),
   require("./line-daily-report"), require("./line-finance")
 ];
 

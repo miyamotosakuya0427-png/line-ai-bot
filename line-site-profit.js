@@ -22,7 +22,7 @@ function describe(result) {
   const heldText = [["売上", result.held?.sales], ["経費", result.held?.expenses]]
     .filter(([, held]) => held?.count).map(([name, held]) => `${name}${held.count}件 ${yen(held.yen)}`).join("、");
   const warnings = [
-    ...(heldText ? [`・IDの重複か金額の不一致で保留にし、入れていないもの:${heldText}。シートを直すと入ります`] : []),
+    ...(heldText ? [`・IDの重複か金額の不一致で保留にし、入れていないもの:${heldText}。「保留一覧」で確認できます`] : []),
     ...(result.daysWithoutRate ? [`・単価が空欄の人:${result.daysWithoutRate}日分が人件費に入っていません`] : []),
     ...(result.peopleWithoutReport ? [`・日報の人数に書かれ、本人の日報がない人:延べ${result.peopleWithoutReport}人が人件費に入っていません`] : []),
     ...(result.possibleDoubleYen ? [`・経費に外注費や給与が${yen(result.possibleDoubleYen)}あります。人件費と二重の可能性があります`] : []),
