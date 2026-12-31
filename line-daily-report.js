@@ -6,6 +6,7 @@
 // correct or cancel their own reports, and administrators everyone's; the old contents are kept in a history sheet.
 const crypto = require("node:crypto");
 const { callJarvis, isConfigured } = require("./jarvis-client");
+const { createTurns, SUPERSEDED } = require("./draft-turns");
 
 const SAVE = "日報を登録";
 const CANCEL = "日報をやめる";
@@ -18,6 +19,7 @@ const DRAFT_TTL_MS = 30 * 60 * 1000;
 const MAX_DRAFTS = 1000;
 // One entry per sender: a new report, or a change to a saved one (with "operation").
 const drafts = new Map();
+const turns = createTurns();
 
 const REQUIRED = {
   workDate: "作業日",
@@ -86,8 +88,9 @@ async function handleCommand(message, userId) {
   const draft = currentDraft(userId);
   if (message === CANCEL) {
     drafts.delete(userId);
-    if (!draft) return { text: "登録待ちの日報はありません。" };
-    return { text: draft.operation ? "やめました。登録済みの日報は変わっていません。" : "日報の登録をやめました。" };
+    const reading = turns.cancel(userId);
+    if (!draft && !reading) return { text: "登録待ちの日報はありません。" };
+    return { text: draft?.operation ? "やめました。登録済みの日報は変わっていません。" : "日報の登録をやめました。" };
   }
   if (message === CONFIRM.correct || message === CONFIRM.cancel) {
     if (!draft?.changeId || message !== CONFIRM[draft.operation]) {
@@ -208,6 +211,8 @@ async function selectReport(operation, reportId, userId) {
   const { version } = current;
   const author = scope === "all" ? `記入者:${current.employeeName}\n` : "";
   const details = author + reportLines(current).join("\n");
+  // Choosing a report replaces any message the AI is still reading.
+  turns.cancel(userId);
   if (operation === "cancel") {
     remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() });
     return { text: `この日報を取り消しますか?\n\n${details}`, choices: [CONFIRM.cancel, CANCEL] };
@@ -306,12 +311,13 @@ async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
   }
   // The new message replaces any earlier draft, even if it turns out incomplete.
   drafts.delete(userId);
-  const answer = await requestOpenAI({
+  const { answer, current: isCurrent } = await turns.run(userId, () => requestOpenAI({
     instructions: "建設会社の日報を、書かれている内容だけから項目に分けてください。" +
       "書かれていない項目は推測せずnullにしてください。" + dateRules(now),
     input: message.replace(/^日報[\s::、]*/, ""),
     text: answerFormat
-  });
+  }));
+  if (!isCurrent) return SUPERSEDED;
   const { report, assumed } = clean(JSON.parse(answer));
 
   const missing = Object.keys(REQUIRED).filter((key) => !report[key]).map((key) => REQUIRED[key]);
@@ -334,12 +340,13 @@ async function createCorrection(request, userId, draft, requestOpenAI, now) {
   const { operation, reportId, version, author, current } = draft;
   const base = draft.report || current;
   const values = Object.fromEntries(Object.keys(LABELS).map((key) => [key, base[key]]));
-  const answer = await requestOpenAI({
+  const { answer, current: isCurrent } = await turns.run(userId, () => requestOpenAI({
     instructions: "建設会社の日報の訂正です。「訂正」に書かれた変更だけを「現在」の日報に当てはめ、変える項目の新しい値を返してください。" +
       "変えない項目はnull、消す項目は空文字にしてください。推測で変更しないでください。" + dateRules(now),
     input: `現在:${JSON.stringify(values)}\n訂正:${request}`,
     text: answerFormat
-  });
+  }));
+  if (!isCurrent) return SUPERSEDED;
   const changes = Object.fromEntries(Object.entries(JSON.parse(answer) || {})
     .filter(([key, value]) => key in LABELS && value !== null));
   const { report, assumed } = clean({ ...values, ...changes });

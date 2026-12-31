@@ -256,31 +256,65 @@ test("a daily report is drafted, confirmed and sent to JARVIS as the signed-in s
   assert.equal(bot.asked.length, 1);
 });
 
-test("a slow earlier report cannot replace a newer message from the same sender", async (t) => {
-  let finishFirst;
-  let saves = 0;
-  const bot = await startBot(t, {
+const FINANCE = {
+  date: "2026-12-31", siteName: null, item: "燃料", partner: null, category: null, paymentMethod: null,
+  notes: null, amountYen: 6800, taxBasis: "included", taxRate: 10
+};
+
+// The AI holds its answer to any message containing "遅い" until finishSlow() is called.
+async function startSlowBot(t, answer) {
+  const state = { saves: 0 };
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  state.bot = await startBot(t, {
     env: REPORT_ENV,
-    openai: (question) => question.includes("A邸")
-      ? new Promise((resolve) => {
-        finishFirst = () => resolve(Response.json({ output_text: JSON.stringify(REPORT) }));
-      })
-      : Response.json({ output_text: JSON.stringify({ ...REPORT, siteName: null }) }),
+    openai: (question) => {
+      const reply = () => Response.json({ output_text: JSON.stringify(answer(question)) });
+      if (!question.includes("遅い")) return reply();
+      return new Promise((resolve) => {
+        state.finishSlow = () => resolve(reply());
+        markStarted();
+      });
+    },
     jarvis: () => {
-      saves += 1;
+      state.saves += 1;
       return Response.json({ ok: true, saved: true }, { status: 201 });
     }
   });
-  await bot.send(textEvent("U-order", "日報 今日 A邸 8時〜17時 配管"));
-  await bot.send(textEvent("U-order", "日報 今日 8時〜17時 配管"));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  finishFirst();
-  await bot.waitForReplies(2);
-  await bot.send(textEvent("U-order", "日報を登録"));
-  await bot.waitForReplies(3);
-  assert.match(bot.replies[2].text, /登録待ちの日報はありません/);
-  assert.equal(saves, 0);
-});
+  state.started = started;
+  return state;
+}
+
+for (const { name, slow, next, answer, reply } of [
+  {
+    name: "日報", slow: "日報 遅い A邸", next: "日報 現場名なし", reply: /現場名/,
+    answer: (question) => question.includes("遅い") ? REPORT : { ...REPORT, siteName: null }
+  },
+  { name: "日報", slow: "日報 遅い A邸", next: "日報をやめる", reply: /やめました/, answer: () => REPORT },
+  {
+    name: "経費", slow: "経費 遅い 燃料 6800円", next: "経費 燃料 1", reply: /金額/,
+    answer: (question) => question.includes("遅い") ? FINANCE : { ...FINANCE, amountYen: null }
+  },
+  { name: "経費", slow: "経費 遅い 燃料 6800円", next: "経費をやめる", reply: /やめました/, answer: () => FINANCE }
+]) {
+  test(`「${next}」 is answered at once and a slower earlier ${name} is not kept`, async (t) => {
+    const state = await startSlowBot(t, answer);
+    const user = "U-order-" + crypto.randomUUID();
+    await state.bot.send(textEvent(user, slow));
+    await state.started;
+    // The reply must not wait for the slow message: LINE reply tokens expire.
+    await state.bot.send(textEvent(user, next));
+    await state.bot.waitForReplies(1);
+    assert.match(state.bot.replies[0].text, reply);
+    state.finishSlow();
+    await state.bot.waitForReplies(2);
+    assert.match(state.bot.replies[1].text, /この内容は使いませんでした/);
+    await state.bot.send(textEvent(user, name + "を登録"));
+    await state.bot.waitForReplies(3);
+    assert.match(state.bot.replies[2].text, /登録待ちの.*ありません/);
+    assert.equal(state.saves, 0);
+  });
+}
 
 test("report messages are ordinary questions in groups and when JARVIS is not configured", async (t) => {
   const bot = await startBot(t, { env: REPORT_ENV });
