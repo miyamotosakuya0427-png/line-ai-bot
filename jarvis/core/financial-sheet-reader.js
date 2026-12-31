@@ -119,13 +119,19 @@ function readFinancialSheets(input) {
     basis:"税抜売上－税抜経費の登録済みデータ。外注費・材料費など別タブとの二重計上を避けるため、ここでは売上・経費タブのみを集計。",
     completeness:"各シートの全件を集計。"+(skippedRows?`日付または金額を読めない${skippedRows}行（売上${sales.skipped}行、経費${expenses.skipped}行）は含みません。`:"")+"請求・入金・未収金、未登録原価、税務上の利益とは異なります。"};
 }
+// Used by both the LINE list and the company totals, so that they agree. Rows that share an
+// invoice ID, or whose balance does not add up, are left out; nobody knows which one is right.
+function confirmedInvoices(invoices,allIds) {
+  const count=new Map();
+  for (const id of allIds) count.set(id,(count.get(id)||0)+1);
+  return invoices.filter(row=>count.get(row.invoiceId)===1&&row.receivedYen+row.outstandingYen===row.amountYen);
+}
 function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   if (!Array.isArray(invoiceRows)||!Array.isArray(paymentRows)) throw new Error("Receivables sheet rows are required");
   if (!parseDate(asOfDate)) throw new Error("Invalid receivables as-of date");
   const invoiceMap=indexHeaders(invoiceRows[0],INVOICE_HEADERS,INVOICE_SHEET);
   const paymentMap=indexHeaders(paymentRows[0],PAYMENT_HEADERS,PAYMENT_SHEET);
-  const invoices=[];
-  const invoiceIds=new Set();
+  const readable=[];
   for(const row of invoiceRows.slice(1)){
     if(!row.some(value=>String(value??"").trim()))continue;
     const invoiceId=String(cell(row,invoiceMap,"請求ID")).trim();
@@ -134,22 +140,30 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     const outstandingRaw=cell(row,invoiceMap,"未入金額");
     const receivedYen=String(receivedRaw??"").trim()===""?0:parseYen(receivedRaw);
     const dueDate=String(cell(row,invoiceMap,"支払期限")).trim()===""?null:parseDate(cell(row,invoiceMap,"支払期限"));
-    if(!invoiceId||invoiceIds.has(invoiceId)||amountYen===null||receivedYen===null||(String(cell(row,invoiceMap,"支払期限")).trim()!==""&&!dueDate)) throw new Error("請求シートに不正データがあります");
+    if(!invoiceId||amountYen===null||receivedYen===null||(String(cell(row,invoiceMap,"支払期限")).trim()!==""&&!dueDate)) throw new Error("請求シートに不正データがあります");
     const outstandingYen=String(outstandingRaw??"").trim()===""?Math.max(0,amountYen-receivedYen):parseYen(outstandingRaw);
     if(outstandingYen===null||receivedYen>amountYen)throw new Error("請求シートの入金・未入金額が不正です");
-    invoiceIds.add(invoiceId);
-    invoices.push({invoiceId,dueDate,project:String(cell(row,invoiceMap,"現場ID")).trim()||"現場ID未設定",amountYen,receivedYen,outstandingYen});
+    readable.push({invoiceId,dueDate,project:String(cell(row,invoiceMap,"現場ID")).trim()||"現場ID未設定",amountYen,receivedYen,outstandingYen});
   }
-  let paymentTotalYen=0;
-  const paymentByInvoice=new Map();
+  const invoices=confirmedInvoices(readable,readable.map(row=>row.invoiceId));
+  const invoiceIds=new Set(invoices.map(row=>row.invoiceId));
+  const paymentIdCount=new Map();
+  for(const row of paymentRows.slice(1)){
+    const id=String(cell(row,paymentMap,"入金ID")).trim();
+    if(id)paymentIdCount.set(id,(paymentIdCount.get(id)||0)+1);
+  }
+  let paymentTotalYen=0,paymentCount=0,heldPaymentCount=0;
   for(const row of paymentRows.slice(1)){
     if(!row.some(value=>String(value??"").trim()))continue;
     const date=parseDate(cell(row,paymentMap,"入金日"));
     const invoiceId=String(cell(row,paymentMap,"請求ID")).trim();
     const amountYen=parseYen(cell(row,paymentMap,"入金額"));
     if(!date||!invoiceId||amountYen===null)throw new Error("入金シートに不正データがあります");
+    // Repeated payments, and payments whose invoice is missing or left out, are not compared.
+    const paymentId=String(cell(row,paymentMap,"入金ID")).trim();
+    if(!invoiceIds.has(invoiceId)||paymentIdCount.get(paymentId)>1){heldPaymentCount++;continue}
     paymentTotalYen+=amountYen;
-    paymentByInvoice.set(invoiceId,(paymentByInvoice.get(invoiceId)||0)+amountYen);
+    paymentCount++;
   }
   const billedYen=invoices.reduce((sum,row)=>sum+row.amountYen,0);
   const invoiceReceivedYen=invoices.reduce((sum,row)=>sum+row.receivedYen,0);
@@ -162,14 +176,15 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     byProject.set(row.project,item);
   }
   return {
-    invoiceCount:invoices.length,paymentCount:paymentRows.slice(1).filter(row=>row.some(v=>String(v??"").trim())).length,
+    invoiceCount:invoices.length,paymentCount,heldInvoiceCount:readable.length-invoices.length,heldPaymentCount,
     billedYen,receivedYen:invoiceReceivedYen,outstandingYen,paymentRecordsTotalYen:paymentTotalYen,
     paymentReconciliationDifferenceYen:paymentTotalYen-invoiceReceivedYen,
     overdueInvoiceCount:overdue.length,overdueYen:overdue.reduce((sum,row)=>sum+row.outstandingYen,0),
     byProject:[...byProject.values()].sort((a,b)=>b.outstandingYen-a.outstandingYen).slice(0,10),
     asOfDate,sourceSheets:[INVOICE_SHEET,PAYMENT_SHEET],
-    note:"請求シートの入金済額・未入金額を請求残高の基準として集計。入金タブの合計との差額は照合用であり、自動補正しません。"
+    note:"請求シートの入金済額・未入金額を請求残高の基準として集計。入金タブの合計との差額は照合用であり、自動補正しません。"+
+      (readable.length-invoices.length||heldPaymentCount?`請求IDの重複や残高の不一致がある請求${readable.length-invoices.length}件と、入金IDの重複や対応する請求がない入金${heldPaymentCount}件は、確認が必要なため含みません。`:"")
   };
 }
 
-module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};
+module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,confirmedInvoices,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};

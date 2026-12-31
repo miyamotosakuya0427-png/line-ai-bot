@@ -13,8 +13,9 @@ const END = today.slice(5);
 const spoken = `${Number(END.slice(0, 2))}月${Number(END.slice(3))}日`;
 const current = fiscalYear(today, END);
 const previous = fiscalYear(today, END, true);
-const sale = (date, net, tax) => ["SA", date, "", "A邸", "", "工事", net, tax, net + tax, "", "", ""];
-const expense = (date, net, tax) => ["EX", date, "", "A邸", "材料費", "品", "", net, tax, net + tax, "", "", "", ""];
+let nextId = 0;
+const sale = (date, net, tax) => ["SA" + ++nextId, date, "", "A邸", "", "工事", net, tax, net + tax, "", "", ""];
+const expense = (date, net, tax) => ["EX" + ++nextId, date, "", "A邸", "材料費", "品", "", net, tax, net + tax, "", "", "", ""];
 
 async function start(t, sales = [], expenses = []) {
   const app = await startFlow(t, bot, { "04 売上": [[...SALES_HEADERS], ...sales], "05 経費": [[...EXPENSE_HEADERS], ...expenses] });
@@ -89,13 +90,13 @@ test("the closing day is not taken from the start of a period", async (t) => {
   assert.doesNotMatch((await app.say(ADMIN, "税務設定 決算日2月末 本則 年2回")).text, /月末の場合は/);
 });
 
-test("rows whose amounts may be wrong are shown apart from the estimate", async (t) => {
+test("rows whose amounts may be wrong are left out of the estimate and shown apart", async (t) => {
   const row = (id, item, net, tax, gross) => [id, current.start, "", "A邸", "", item, net, tax, gross, "", "", ""];
-  const app = await start(t, [row("S1", "ア", 1000, 100, 1100), row("S1", "イ", 2000, 200, 2200), row("S2", "ウ", 3000, 300, 9999), row("S3", "エ", 4000, "", 4400)]);
+  const app = await start(t, [row("S1", "ア", 1000, 100, 1100), row("S1", "イ", 2000, 200, 2200), row("S2", "ウ", 3000, 300, 9999), row("S3", "エ", 4000, "", 4400), row("S4", "オ", 5000, 500, 5500)]);
   await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
   const { text } = await app.say(ADMIN, "消費税の試算");
-  assert.match(text, /売上の消費税:1,000円/, "they stay in the total");
-  assert.match(text, /同じIDが2回以上ある行:1件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*要確認の分:売上900円、経費0円/);
+  assert.match(text, /売上の消費税:500円\n経費の消費税:0円\n\n⚠ 要確認の4件を除いた、途中の金額です/);
+  assert.match(text, /同じIDが2回以上ある行:2件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*計算に入れていない要確認の分の消費税:売上1,000円、経費0円/);
 });
 
 test("a sales sheet without a tax column can be read, and gets the column only by hand", async (t) => {
@@ -104,7 +105,7 @@ test("a sales sheet without a tax column can be read, and gets the column only b
   app.sheets["04 売上"].rows.splice(0, Infinity, ...old.map((row) => [...row]));
   await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
   const before = (await app.say(ADMIN, "消費税の試算")).text;
-  assert.match(before, /売上の消費税:100円[\s\S]*差から計算した行:1件/);
+  assert.match(before, /売上の消費税:0円[\s\S]*要確認の1件を除いた[\s\S]*差から計算した行:1件[\s\S]*要確認の分の消費税:売上100円/);
   const summary = () => app.callScript({ action: "monthlySummary", month: current.start.slice(0, 7), adminLineUserId: ADMIN }).sales;
   assert.deepEqual([summary().net, summary().gross], [1000, 1100]);
   assert.equal(app.callScript({ action: "appendFinancialRecord", sheetName: "04 売上", row: ["S2", "", "", "", "", "", 1, 0, 1, "", "", ""] }).ok, false);

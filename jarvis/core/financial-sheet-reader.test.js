@@ -57,6 +57,19 @@ test("fails closed on duplicate invoice ids and invalid due dates",()=>{
  assert.throws(()=>readReceivablesSheets({asOfDate:"2026-11-16",invoiceRows:[INVOICE_HEADERS,invoice],paymentRows:[payments]}),/不正データ/);
 });
 
+test("invoices and payments that do not add up are left out and counted, not hidden",()=>{
+ const {readReceivablesSheets,INVOICE_HEADERS,PAYMENT_HEADERS}=require("./financial-sheet-reader");
+ const invoice=(id,amount,received,left)=>[id,"","2026/10/01","2026/10/31","P1","","","","",amount,received,left,"",""];
+ const payment=(id,invoiceId,amount)=>[id,"2026/11/05",invoiceId,"","","",amount,"","",""];
+ const result=readReceivablesSheets({asOfDate:"2026-11-16",
+  invoiceRows:[INVOICE_HEADERS,invoice("I-1",1000,400,600),invoice("I-2",500,0,500),invoice("I-2",500,0,500),invoice("I-3",700,0,900)],
+  paymentRows:[PAYMENT_HEADERS,payment("P-1","I-1",400),payment("P-2","I-1",50),payment("P-2","I-1",50),payment("P-3","NONE",5),payment("P-4","I-2",7)]});
+ assert.deepEqual([result.billedYen,result.outstandingYen,result.overdueYen],[1000,600,600]);
+ assert.deepEqual([result.paymentRecordsTotalYen,result.paymentCount,result.paymentReconciliationDifferenceYen],[400,1,0]);
+ assert.deepEqual([result.invoiceCount,result.heldInvoiceCount,result.heldPaymentCount],[1,3,4]);
+ assert.match(result.note,/請求3件と[\s\S]*入金4件は、確認が必要なため含みません/);
+});
+
 test("rows without a site ID are grouped by site name, and join a known site ID",()=>{
  const sale=(id,name,net)=>["S","2026/11/01",id,name,"","",net,"0",net,"","",""];
  const cost=(id,name,net)=>["E","2026/11/01",id,name,"","","",net,"0",net,"","","",""];

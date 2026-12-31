@@ -67,7 +67,7 @@ function renderAccounting(box,accounting){
  addLine(box,"p","⚠ "+accounting.note,"status");
  const taxLines=(name,lines)=>lines.map(line=>name+" "+rateText(line.rate)+"："+line.count+"件 税抜"+yen(line.netYen)+" 消費税"+yen(line.taxYen));
  const review=accounting.review;
- const reviewLines=[["売上",review.salesCount,review.salesTaxYen],["経費",review.expenseCount,review.expenseTaxYen]].filter(item=>item[1]).map(item=>"⚠ うち要確認の"+item[0]+"："+item[1]+"件 消費税"+yen(item[2])+"（上の金額に含む）");
+ const reviewLines=[["売上",review.salesCount,review.salesTaxYen],["経費",review.expenseCount,review.expenseTaxYen]].filter(item=>item[1]).map(item=>"⚠ 要確認の"+item[0]+"："+item[1]+"件 消費税"+yen(item[2])+"（上の金額に含まない）");
  addCard(box,"消費税の内訳",[...taxLines("売上",accounting.salesTax),...taxLines("経費",accounting.expenseTax),"売上の消費税 − 経費の消費税 = "+yen(accounting.taxDifferenceYen)+"（納税額ではありません。課税方式や仕入先のインボイスの有無で変わります）",...reviewLines]);
  if(accounting.accounts.length)addCard(box,"経費の勘定科目（候補・税抜）",accounting.accounts.map(account=>account.name+" "+yen(account.netYen)));
  const counts=Object.entries(accounting.issueCounts).map(item=>item[0]+" "+item[1]+"件");

@@ -161,14 +161,21 @@ test("ordinary questions are left to the AI chat", () => {
   delete process.env.JARVIS_LINE_BOT_TOKEN;
 });
 
+// The received amount of the first invoice becomes the total of its payments.
+function totalByFormula(app) {
+  app.sheets["09 請求"].formulas["2,11"] = "=SUMIF('10 入金'!C:C,A2,'10 入金'!G:G)";
+  app.invoices()[0][10] = () => app.payments().filter((row) => row[2] === app.invoices()[0][0]).reduce((sum, row) => sum + Number(row[6]), 0);
+}
+
 test("formulas in the invoice sheet are not replaced by numbers", async (t) => {
   const app = await start(t);
   await app.submit(ADMIN);
-  app.sheets["09 請求"].formulas["2,11"] = "=SUMIF('10 入金'!C:C,A2,'10 入金'!G:G)";
+  totalByFormula(app);
   await app.choose();
   await app.say(ADMIN, "入金 今日 100円");
   assert.match((await app.say(ADMIN, "入金を登録")).text, /登録しました/);
-  assert.deepEqual(app.invoices()[0].slice(10, 13), [0, 1099900, "一部入金"], "only cells without a formula are written");
+  assert.equal(typeof app.invoices()[0][10], "function", "the formula is still there");
+  assert.deepEqual([app.invoices()[0][10](), ...app.invoices()[0].slice(11, 13)], [100, 1099900, "一部入金"]);
 });
 
 test("the invoice's received amount, balance and status are written in one step", async (t) => {
@@ -184,7 +191,7 @@ test("the invoice's received amount, balance and status are written in one step"
 test("a payment cut off in a sheet that totals received amounts by formula is completed by sending it again", async (t) => {
   const app = await start(t);
   await app.submit(ADMIN);
-  app.sheets["09 請求"].formulas["2,11"] = "=SUMIF('10 入金'!C:C,A2,'10 入金'!G:G)";
+  totalByFormula(app);
   const [invoiceId] = app.invoices()[0];
   const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0 };
   assert.equal(app.callScript(payment).saved, true);
@@ -198,13 +205,54 @@ test("a payment cut off in a sheet that totals received amounts by formula is co
   }
   assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1100000, "未入金"], "a different payment repairs nothing");
   assert.deepEqual(app.invoices()[1].slice(10, 13), [0, 1000, "未入金"]);
-  assert.equal(app.callScript(payment).duplicate, true);
+  const again = app.callScript(payment);
+  assert.deepEqual([again.duplicate, again.outstandingYen], [true, 1099900]);
   assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1099900, "一部入金"]);
   assert.equal(app.payments().length, 1);
   // When the received amount and the payment sheet disagree, nothing is guessed.
   app.invoices()[0].splice(10, 3, 300, 1100000, "未入金");
-  app.callScript(payment);
+  const { saved, reason } = app.callScript(payment);
+  assert.deepEqual([saved, reason], [false, "unrepaired"], "an invoice that is still wrong is not reported as done");
   assert.deepEqual(app.invoices()[0].slice(10, 13), [300, 1100000, "未入金"]);
+});
+
+test("a payment whose invoice does not follow is not reported as done, and is not to be entered again", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  app.sheets["09 請求"].formulas["2,12"] = "=broken";
+  await app.choose();
+  await app.say(ADMIN, "入金 今日 100円");
+  const { text } = await app.say(ADMIN, "入金を登録");
+  assert.match(text, /記録しましたが[\s\S]*もう一度登録せず/);
+  assert.equal(app.payments().length, 1);
+});
+
+test("the balance shown after a retry is the one in the sheet, including later payments", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  const [invoiceId] = app.invoices()[0];
+  await app.choose();
+  await app.say(ADMIN, "入金 今日 100円");
+  app.loseNextResponse();
+  await app.say(ADMIN, "入金を登録");
+  assert.equal(app.callScript({ action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-2", invoiceId, date: day(0), amountYen: 900, receivedYen: 100 }).saved, true);
+  assert.match((await app.say(ADMIN, "入金を登録")).text, /残りの未入金:1,099,000円/);
+  assert.equal(app.payments().length, 2);
+});
+
+test("a payment is refused when its ID is repeated, its method differs, or the invoice does not add up", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  const [invoiceId] = app.invoices()[0];
+  const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0, method: "振込" };
+  assert.equal(app.callScript(payment).saved, true);
+  assert.equal(app.callScript({ ...payment, method: "現金" }).reason, "conflict");
+  app.sheets["10 入金"].rows.push([...app.payments()[0]]);
+  assert.equal(app.callScript(payment).reason, "duplicatePayment");
+  app.sheets["10 入金"].rows.pop();
+  app.invoices()[0][11] = 5;
+  assert.equal(app.callScript({ ...payment, paymentId: "PA-2", amountYen: 1, receivedYen: 100 }).reason, "unbalanced");
+  assert.equal(app.payments().length, 1);
 });
 
 test("invoices with a repeated ID or a balance that does not add up are left out of the total and reported", async (t) => {

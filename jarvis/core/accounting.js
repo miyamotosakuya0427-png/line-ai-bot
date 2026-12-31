@@ -34,14 +34,20 @@ function readRows(rows, headers, sheetName) {
 
 function readEntries({ month, to, salesRows, expenseRows, paymentRows }) {
   const unreadable = [];
-  const readKind = (rows, headers, sheetName, toEntry) => readRows(rows, headers, sheetName).flatMap((get) => {
-    const entry = toEntry(get);
-    // A row without a readable date could belong to any month.
-    if (entry.date && !inPeriod(entry.date, month, to)) return [];
-    const readable = entry.date && [entry.gross, entry.net ?? 0, entry.tax ?? 0].every((value) => value !== null);
-    if (!readable) unreadable.push({ kind: "読めない行", sheet: sheetName, id: entry.id, date: entry.date || "", detail: "日付か金額を読めません" });
-    return readable ? [entry] : [];
-  });
+  const readKind = (rows, headers, sheetName, toEntry) => {
+    const all = readRows(rows, headers, sheetName);
+    // The same ID in another month, or on an unreadable row, also counts as repeated.
+    const idCount = new Map();
+    for (const get of all) idCount.set(get(headers[0]), (idCount.get(get(headers[0])) || 0) + 1);
+    return all.flatMap((get) => {
+      const entry = { ...toEntry(get), repeatedId: Boolean(get(headers[0])) && idCount.get(get(headers[0])) > 1 };
+      // A row without a readable date could belong to any month.
+      if (entry.date && !inPeriod(entry.date, month, to)) return [];
+      const readable = entry.date && [entry.gross, entry.net ?? 0, entry.tax ?? 0].every((value) => value !== null);
+      if (!readable) unreadable.push({ kind: "読めない行", sheet: sheetName, id: entry.id, date: entry.date || "", detail: "日付か金額を読めません" });
+      return readable ? [entry] : [];
+    });
+  };
   const taxed = (get, netName, grossName) => {
     const [net, written, gross] = [netName, "消費税", grossName].map((name) => parseSignedYen(get(name)));
     // Without a written tax, the difference is used and the entry is marked for checking.
@@ -68,17 +74,17 @@ function readEntries({ month, to, salesRows, expenseRows, paymentRows }) {
 function findIssues({ sales, expenses, payments, unreadable }, today) {
   const issues = [...unreadable];
   const add = (kind, entry, detail) => issues.push({ kind, sheet: entry.sheet, id: entry.id, date: entry.date, detail: [entry.item, entry.partner, detail].filter(Boolean).join(" ") });
-  // Entries whose amount may be wrong stay in the totals, and are also shown apart from them.
+  // Entries whose amount may be wrong are held back from the totals and the journal, and shown apart from them.
   const addReview = (kind, entry, detail) => { add(kind, entry, detail); entry.review = [...(entry.review || []), kind]; };
-  const seen = new Map();
-  const ids = new Set();
-  for (const entry of [...sales, ...expenses, ...payments]) {
-    const key = JSON.stringify([entry.sheet, entry.date, entry.gross, entry.partner, entry.item, entry.site]);
-    const idKey = JSON.stringify([entry.sheet, entry.id]);
-    if (entry.id && ids.has(idKey)) addReview("IDの重複", entry, "同じIDの行が前にあります");
-    ids.add(idKey);
-    if (seen.has(key)) addReview("重複の可能性", entry, `${seen.get(key)}と日付・金額・内容が同じです`);
-    else seen.set(key, entry.id || "別の行");
+  const all = [...sales, ...expenses, ...payments];
+  const keyOf = (entry) => JSON.stringify([entry.sheet, entry.date, entry.gross, entry.partner, entry.item, entry.site]);
+  const same = new Map();
+  for (const entry of all) same.set(keyOf(entry), [...(same.get(keyOf(entry)) || []), entry]);
+  for (const entry of all) {
+    // Which of the repeated rows is right is not known, so every one of them is held back.
+    if (entry.repeatedId) addReview("IDの重複", entry, "同じIDの行がほかにあります");
+    const others = same.get(keyOf(entry)).filter((other) => other !== entry);
+    if (others.length) addReview("重複の可能性", entry, `${others[0].id || "別の行"}と日付・金額・内容が同じです`);
     if (entry.date > today) add("未来の日付", entry, "");
     if (entry.kind === "payment") continue;
     if (entry.net + entry.tax !== entry.gross) addReview("金額の不一致", entry, "税抜と消費税の合計が税込と違います");
@@ -106,15 +112,20 @@ function buildAccounting({ month, to = month, today, salesRows, expenseRows, pay
   const issueCounts = {};
   for (const issue of issues) issueCounts[issue.kind] = (issueCounts[issue.kind] || 0) + 1;
   const accounts = new Map();
-  for (const { account, net } of entries.expenses) accounts.set(account, (accounts.get(account) || 0) + net);
+  const confirmed = (list) => list.filter((entry) => !entry.review);
+  const [sales, expenses] = [confirmed(entries.sales), confirmed(entries.expenses)];
+  for (const { account, net } of expenses) accounts.set(account, (accounts.get(account) || 0) + net);
   const review = (list) => list.filter((entry) => entry.review);
-  const total = (list) => list.reduce((sum, entry) => sum + entry.tax, 0);
+  const total = (list, key = "tax") => list.reduce((sum, entry) => sum + entry[key], 0);
   return {
     entries, allIssues: issues,
     summary: {
-      salesTax: summarizeTax(entries.sales), expenseTax: summarizeTax(entries.expenses),
-      taxDifferenceYen: total(entries.sales) - total(entries.expenses),
+      salesTax: summarizeTax(sales), expenseTax: summarizeTax(expenses),
+      taxDifferenceYen: total(sales) - total(expenses),
+      // Not part of the totals above.
       review: {
+        salesNetYen: total(review(entries.sales), "net"), expenseNetYen: total(review(entries.expenses), "net"),
+        paymentCount: review(entries.payments).length,
         salesCount: review(entries.sales).length, salesTaxYen: total(review(entries.sales)),
         expenseCount: review(entries.expenses).length, expenseTaxYen: total(review(entries.expenses))
       },
@@ -140,15 +151,18 @@ function buildJournalCsv({ entries }) {
     // Refunds and corrections are the reverse entry.
     const [left, right] = entry.gross < 0 ? [credit, debit] : [debit, credit];
     return [entry.date, left, right, Math.abs(entry.gross), entry.kind === "payment" ? "" : Math.abs(entry.tax),
-      entry.kind === "payment" ? "対象外" : rateLabel(entry.rate), [entry.site, entry.partner, entry.item].filter(Boolean).join(" "), entry.sheet, entry.id, (entry.review || []).join("、")];
+      entry.kind === "payment" ? "対象外" : rateLabel(entry.rate), [entry.site, entry.partner, entry.item].filter(Boolean).join(" "), entry.sheet, entry.id];
   };
+  const confirmed = (list) => list.filter((entry) => !entry.review);
+  const held = [...entries.sales, ...entries.expenses, ...entries.payments].filter((entry) => entry.review).length;
   const rows = [
-    ...entries.sales.map((entry) => line(entry, "売掛金", "売上高")),
-    ...entries.expenses.map((entry) => line(entry, entry.account, moneyAccount(entry.method))),
-    ...entries.payments.map((entry) => line(entry, moneyAccount(entry.method), "売掛金"))
+    ...confirmed(entries.sales).map((entry) => line(entry, "売掛金", "売上高")),
+    ...confirmed(entries.expenses).map((entry) => line(entry, entry.account, moneyAccount(entry.method))),
+    ...confirmed(entries.payments).map((entry) => line(entry, moneyAccount(entry.method), "売掛金"))
   ].sort((a, b) => a[0].localeCompare(b[0]));
   return toCsv([
-    ["取引日", "借方科目(候補)", "貸方科目(候補)", "金額(税込)", "うち消費税", "税率", "摘要", "元のシート", "元のID", "要確認"], ...rows, [], [NOTE],
+    ["取引日", "借方科目(候補)", "貸方科目(候補)", "金額(税込)", "うち消費税", "税率", "摘要", "元のシート", "元のID"], ...rows, [], [NOTE],
+    ...(held ? [[`確認が必要な${held}件は入っていません。月次レポートの「集計と仕訳に入れていない行」を確認してください。`]] : []),
     ["科目は文字から推定した候補です。人件費(給与)、減価償却、未払いの費用は入っていません。"]
   ]);
 }
@@ -180,10 +194,15 @@ function buildReportCsv({ month, to = month, months = [], profit, attendance, ac
     ...section("消費税の内訳", summary ? [
       ["", "税率", "件数", "税抜", "消費税"], ...taxRows("売上", summary.salesTax), ...taxRows("経費", summary.expenseTax),
       ["売上の消費税 − 経費の消費税(納税額ではありません)", "", "", "", summary.taxDifferenceYen],
-      ["うち要確認の売上(上の金額に含む)", "", summary.review.salesCount, "", summary.review.salesTaxYen],
-      ["うち要確認の経費(上の金額に含む)", "", summary.review.expenseCount, "", summary.review.expenseTaxYen]
+      ["要確認の売上(上の金額に含まない)", "", summary.review.salesCount, "", summary.review.salesTaxYen],
+      ["要確認の経費(上の金額に含まない)", "", summary.review.expenseCount, "", summary.review.expenseTaxYen]
     ] : missing),
     ...section("経費の勘定科目(候補、税抜)", summary ? summary.accounts.map((account) => [account.name, account.netYen]) : missing),
+    ...section("集計と仕訳に入れていない行(要確認)", summary ? [
+      ["理由", "シート", "ID", "日付", "内容", "税抜", "消費税", "税込"],
+      ...[...accounting.entries.sales, ...accounting.entries.expenses, ...accounting.entries.payments].filter((entry) => entry.review)
+        .map((entry) => [entry.review.join("、"), entry.sheet, entry.id, entry.date, [entry.item, entry.partner].filter(Boolean).join(" "), entry.net ?? "", entry.tax ?? "", entry.gross])
+    ] : missing),
     ...section("確認が必要なもの", summary ? [
       ["種類", "シート", "ID", "日付", "内容"],
       ...accounting.allIssues.map((issue) => [issue.kind, issue.sheet, issue.id, issue.date, issue.detail])

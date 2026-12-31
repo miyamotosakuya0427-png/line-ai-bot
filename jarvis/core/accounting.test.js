@@ -33,16 +33,17 @@ test("a rate is recognized whichever way the tax was rounded", () => {
   assert.equal(taxRate(1000, 50), null);
 });
 
-test("entries that need checking are listed, not corrected", () => {
+test("entries that need checking are listed and held back, not corrected", () => {
   const { summary } = build({
     sales: [sale("S1", "2026-12-01", 1000, 100), sale("S2", "2026-12-01", 1000, 100), sale("S3", "未定", 1, 0)],
     expenses: [expense("E1", "2027-01-01", "x", 1, 0), expense("E2", "2026-12-31", "ナゾの品", 1000, 50, { gross: 1100, partner: "", receipt: "" })]
   });
   assert.deepEqual(summary.issueCounts, {
-    "読めない行": 1, "重複の可能性": 1, "金額の不一致": 1, "税率が不明": 1, "領収書の記録なし": 1, "支払先なし": 1, "勘定科目が不明": 1
+    "読めない行": 1, "重複の可能性": 2, "金額の不一致": 1, "税率が不明": 1, "領収書の記録なし": 1, "支払先なし": 1, "勘定科目が不明": 1
   });
-  assert.match(summary.issues.find((issue) => issue.kind === "重複の可能性").detail, /S1と/);
-  assert.equal(summary.salesTax[0].count, 2, "possible duplicates are still counted");
+  assert.match(summary.issues.find((issue) => issue.kind === "重複の可能性").detail, /S2と/);
+  assert.deepEqual([summary.salesTax, summary.expenseTax, summary.accounts], [[], [], []], "neither copy is counted");
+  assert.deepEqual([summary.review.salesCount, summary.review.salesNetYen, summary.review.salesTaxYen], [2, 2000, 200], "but both are shown apart");
 });
 
 test("the journal has balanced entries, reversed for refunds, and unknown accounts are marked", () => {
@@ -76,9 +77,20 @@ test("words that only contain an account's keyword are not mistaken for it", () 
   }
 });
 
-test("the journal names the reason next to each entry that needs checking", () => {
-  const lines = buildJournalCsv(build({ sales: [sale("S1", "2026-12-01", 1000, 100), sale("S1", "2026-12-02", 1000, 100, 5000)] })).split("\r\n");
-  assert.match(lines[0], /"要確認"$/);
-  assert.match(lines[1], /"S1",""$/);
-  assert.match(lines[2], /"S1","IDの重複、金額の不一致"$/);
+test("entries that need checking are left out of the journal and listed in the report", () => {
+  const accounting = build({
+    sales: [sale("S1", "2026-12-01", 1000, 100), sale("S1", "2026-12-02", 1000, 100, 5000), sale("S2", "2026-12-03", 2000, 200),
+      sale("S3", "2026-12-04", 3000, 300), sale("S3", "2026-11-04", 1, 0), sale("S4", "2026-12-05", 4000, "", 4400)],
+    payments: [["P1", "2026-12-03", "I1", "", "A邸", "B建設", 1100, "振込", "", ""], ["P1", "2026-12-04", "I1", "", "A邸", "B建設", 1200, "振込", "", ""]]
+  });
+  const journal = buildJournalCsv(accounting);
+  const lines = journal.split("\r\n");
+  assert.match(lines[1], /"S2"$/);
+  assert.equal(lines[2], "", "only one entry is certain; the ID S3 is also used in another month");
+  assert.match(journal, /確認が必要な6件は入っていません/);
+  assert.equal(accounting.summary.taxDifferenceYen, 200);
+  const report = buildReportCsv({ month: "2026-12", profit: null, attendance: null, accounting });
+  assert.match(report, /集計と仕訳に入れていない行[\s\S]*"IDの重複、金額の不一致","04 売上","S1","2026-12-02","工事 B建設",1000,100,5000/);
+  assert.match(report, /"消費税の記入なし","04 売上","S4"/);
+  assert.equal(report.match(/"IDの重複","10 入金","P1"/g).length, 4, "payments: twice as held rows and twice as issues");
 });

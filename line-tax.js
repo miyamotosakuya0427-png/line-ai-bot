@@ -140,7 +140,7 @@ async function showEstimate(previous, userId) {
     ...(result.duplicateIdCount ? [`・同じIDが2回以上ある行:${result.duplicateIdCount}件`] : []),
     ...(result.mismatchCount ? [`・税抜と消費税の合計が税込と違う行:${result.mismatchCount}件`] : []),
     ...(result.taxMissingCount ? [`・消費税が空欄で、税込と税抜の差から計算した行:${result.taxMissingCount}件`] : []),
-    ...(review.salesCount || review.expenseCount ? [`・上の消費税のうち要確認の分:売上${yen(review.salesTaxYen)}、経費${yen(review.expenseTaxYen)}`] : []),
+    ...(review.salesCount || review.expenseCount ? [`・上の計算に入れていない要確認の分の消費税:売上${yen(review.salesTaxYen)}、経費${yen(review.expenseTaxYen)}`] : []),
     ...(result.zeroRateSalesCount ? [`・消費税0円の売上:${result.zeroRateSalesCount}件。非課税の売上が多いと、引ける経費の消費税が減ります`] : []),
     ...(result.overFullCreditLimit ? ["・課税売上が5億円を超えているため、経費の消費税を全額は引けない可能性があります"] : [])
   ];
@@ -148,6 +148,7 @@ async function showEstimate(previous, userId) {
     text: [
       `${previous ? "前期" : "今期"}の消費税の試算(本則課税)`, `期間:${start}〜${to}${to < end ? `(決算日${end}までの途中)` : ""}`, "",
       `売上の消費税:${yen(salesTaxYen)}`, `経費の消費税:${yen(expenseTaxYen)}`, "",
+      ...(review.salesCount || review.expenseCount ? [`⚠ 要確認の${review.salesCount + review.expenseCount}件を除いた、途中の金額です。`, ""] : []),
       "差し引きの目安", `・経費のインボイスが全部ある場合:${yen(lowest)}`, `・1件もない場合:最大${yen(salesTaxYen)}`,
       ...(lowest < 0 ? ["マイナスは、還付になる可能性がある金額です。"] : []),
       ...(warnings.length ? ["", "⚠ 確認してください", ...warnings] : []),

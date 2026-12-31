@@ -1,6 +1,6 @@
 "use strict";
 // Invoices and payments sent from the LINE bot, for administrators only.
-const { INVOICE_SHEET, INVOICE_HEADERS, parseDate, parseYen } = require("./financial-sheet-reader");
+const { INVOICE_SHEET, INVOICE_HEADERS, parseDate, parseYen, confirmedInvoices } = require("./financial-sheet-reader");
 const { readAllRows } = require("./sheet-rows");
 const { requireLink, requireAdmin, splitTax } = require("./line-finance-entry");
 
@@ -62,14 +62,8 @@ function readInvoices(rows) {
       dueDate, amountYen, receivedYen, outstandingYen
     });
   }
-  const idCount = new Map();
   // An unreadable row may still repeat the ID of a readable one.
-  for (const row of filled) {
-    const id = String(row[INVOICE_HEADERS.indexOf("請求ID")] ?? "").trim();
-    idCount.set(id, (idCount.get(id) || 0) + 1);
-  }
-  const invoices = readable.filter((invoice) => idCount.get(invoice.invoiceId) === 1 &&
-    invoice.receivedYen + invoice.outstandingYen === invoice.amountYen);
+  const invoices = confirmedInvoices(readable, filled.map((row) => String(row[INVOICE_HEADERS.indexOf("請求ID")] ?? "").trim()));
   return { invoices, skipped: filled.length - readable.length, held: readable.length - invoices.length };
 }
 

@@ -541,16 +541,20 @@ function recordPayment(ss, data) {
     const allPayments = payments.getDataRange().getDisplayValues().slice(1);
     const paid = allPayments.filter(row => row[2].trim() === invoiceId);
     const sent = allPayments.filter(row => row[0] === paymentId);
-    if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date)) return refuse("conflict");
+    if (sent.length > 1) return refuse("duplicatePayment");
+    if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date ||
+        row[7].trim() !== String(data.method || "").trim())) return refuse("conflict");
     if (sent.length && received !== data.receivedYen) {
       const paidTotal = paid.reduce((sum, row) => sum + yenAmount(row[6]), 0);
       completeInvoice(invoices, index + 1, { gross: yenAmount(text("請求金額")), received: received, paidTotal: paidTotal, outstanding: outstanding, status: text("状態") });
-      return output({ ok: true, saved: true, duplicate: true });
+      const left = settledBalance(invoices, index + 1, paidTotal);
+      return left === null ? refuse("unrepaired") : output({ ok: true, saved: true, duplicate: true, outstandingYen: left });
     }
     const otherTotal = paid.filter(row => row[0] !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
     if (![received, outstanding, otherTotal].every(Number.isFinite)) return refuse("unreadable");
     if (received !== data.receivedYen) return refuse("changed");
     if (otherTotal > received) return refuse("mismatch");
+    if (received + outstanding !== yenAmount(text("請求金額"))) return refuse("unbalanced");
     if (amount > outstanding) return refuse("over");
 
     const audit = result => appendAuditEvent(ss, [
@@ -570,11 +574,25 @@ function recordPayment(ss, data) {
       // 途中で中断して一部だけ変わらないよう、1回で書き込む。
       invoices.getRange(index + 1, first, 1, 3).setValues([values]);
     }
-    audit("成功");
-    return output({ ok: true, saved: true, outstandingYen: outstanding - amount });
+    // 数式の欄は書き換えていないので、正しく変わったかを読み直して確かめる。
+    const left = settledBalance(invoices, index + 1, otherTotal + amount);
+    audit(left === null ? "要確認" : "成功");
+    return left === null ? refuse("unrepaired") : output({ ok: true, saved: true, outstandingYen: left });
   } finally {
     lock.releaseLock();
   }
+}
+
+/** 請求の行を読み直し、金額と状態のつじつまが合えば未入金額を返す。合わなければnull。 */
+function settledBalance(invoices, rowNumber, paidTotal) {
+  SpreadsheetApp.flush();
+  const row = invoices.getRange(rowNumber, 1, 1, INVOICE_HEADERS.length).getDisplayValues()[0];
+  const text = name => row[INVOICE_HEADERS.indexOf(name)].trim();
+  const received = yenAmount(text("入金済額"));
+  const left = yenAmount(text("請求金額")) - received;
+  if (!Number.isFinite(paidTotal) || !(received >= paidTotal) || !(left >= 0) || yenAmount(text("未入金額")) !== left) return null;
+  const status = left === 0 ? "入金済" : "一部入金";
+  return ["", "未入金", "一部入金", "入金済"].includes(text("状態")) && text("状態") !== status ? null : left;
 }
 
 /**
