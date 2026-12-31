@@ -5,11 +5,16 @@ const crypto = require("node:crypto");
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 1024 * 1024;
-const OPENAI_TIMEOUT_MS = 20_000;
+// LINE reply tokens last about one minute, so leave room for the reply itself.
+const OPENAI_TIMEOUT_MS = 45_000;
 const LINE_TIMEOUT_MS = 10_000;
 const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_DEDUPE_ENTRIES = 10_000;
+const DEFAULT_USER_DAILY_LIMIT = 50;
+const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
+const pendingWork = new Set();
+const usage = { day: "", total: 0, bySender: new Map() };
 
 function verifySignature(body, signature, secret = process.env.LINE_CHANNEL_SECRET) {
   if (!secret || typeof signature !== "string" || !signature) return false;
@@ -24,7 +29,11 @@ function verifySignature(body, signature, secret = process.env.LINE_CHANNEL_SECR
 async function readRequestBody(req, maxBytes = MAX_BODY_BYTES) {
   const chunks = [];
   let size = 0;
-  for await (const chunk of req) {
+  // Keep the socket open when the limit is hit so the 413 response can be sent.
+  const source = typeof req.iterator === "function"
+    ? req.iterator({ destroyOnReturn: false })
+    : req;
+  for await (const chunk of source) {
     size += chunk.length;
     if (size > maxBytes) {
       const error = new Error("Request body too large");
@@ -121,41 +130,96 @@ function claimEvent(eventId, now = Date.now()) {
   return true;
 }
 
-async function processEvents(events) {
-  for (const event of events) {
-    if (event?.type !== "message" || event?.message?.type !== "text" || !event.replyToken) {
-      continue;
-    }
+function allowedUserIds() {
+  return new Set((process.env.LINE_ALLOWED_USER_IDS || "")
+    .split(",").map((id) => id.trim()).filter(Boolean));
+}
 
-    const eventId = event.webhookEventId;
-    if (!claimEvent(eventId)) {
-      console.info("Duplicate LINE event ignored");
-      continue;
-    }
+// With no allowlist configured every sender may use the bot (existing behavior).
+function isAllowedSender(source) {
+  const allowed = allowedUserIds();
+  return allowed.size === 0 || allowed.has(source?.userId);
+}
 
+function dailyLimit(name, fallback) {
+  const raw = (process.env[name] || "").trim();
+  return /^\d+$/.test(raw) ? Number(raw) : fallback;
+}
+
+// Counts are per process and reset at midnight in Japan or on restart.
+function consumeDailyQuota(source, now = Date.now()) {
+  const day = new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (usage.day !== day) {
+    usage.day = day;
+    usage.total = 0;
+    usage.bySender.clear();
+  }
+  const sender = source?.userId || source?.groupId || source?.roomId || "unknown";
+  const count = usage.bySender.get(sender) || 0;
+  if (count >= dailyLimit("LINE_DAILY_LIMIT", DEFAULT_USER_DAILY_LIMIT) ||
+      usage.total >= dailyLimit("LINE_DAILY_TOTAL_LIMIT", DEFAULT_TOTAL_DAILY_LIMIT)) {
+    return false;
+  }
+  usage.bySender.set(sender, count + 1);
+  usage.total += 1;
+  return true;
+}
+
+function unregisteredMessage(source) {
+  const text = "このアカウントは未登録のため利用できません。";
+  // Do not post a member's ID into a group or room.
+  return source?.type === "user" && source.userId
+    ? text + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
+    : text;
+}
+
+async function processEvent(event) {
+  if (event?.type !== "message" || event?.message?.type !== "text" || !event.replyToken) {
+    return;
+  }
+
+  const eventId = event.webhookEventId;
+  if (!claimEvent(eventId)) {
+    console.info("Duplicate LINE event ignored");
+    return;
+  }
+
+  try {
+    const message = String(event.message.text || "").trim();
+    if (!message) return;
+    if (!isAllowedSender(event.source)) {
+      console.info("Unregistered LINE sender rejected");
+      await replyToLINE(event.replyToken, unregisteredMessage(event.source));
+      return;
+    }
+    if (!consumeDailyQuota(event.source)) {
+      console.warn("Daily LINE AI limit reached");
+      await replyToLINE(event.replyToken, "本日の利用上限に達しました。明日またお試しください。");
+      return;
+    }
+    const answer = await getAIReply(message);
+    await replyToLINE(event.replyToken, answer);
+    console.info("LINE event processed", { type: event.type });
+  } catch (error) {
+    console.error("LINE event processing failed", {
+      name: error?.name || "Error"
+    });
     try {
-      const message = String(event.message.text || "").trim();
-      if (!message) continue;
-      const answer = await getAIReply(message);
-      await replyToLINE(event.replyToken, answer);
-      console.info("LINE event processed", { type: event.type });
-    } catch (error) {
-      if (eventId) recentEvents.delete(eventId);
-      console.error("LINE event processing failed", {
-        name: error?.name || "Error"
+      await replyToLINE(
+        event.replyToken,
+        "申し訳ありません。AIの回答処理中にエラーが発生しました。時間をおいて再度お試しください。"
+      );
+    } catch (replyError) {
+      console.error("LINE fallback reply failed", {
+        name: replyError?.name || "Error"
       });
-      try {
-        await replyToLINE(
-          event.replyToken,
-          "申し訳ありません。AIの回答処理中にエラーが発生しました。時間をおいて再度お試しください。"
-        );
-      } catch (replyError) {
-        console.error("LINE fallback reply failed", {
-          name: replyError?.name || "Error"
-        });
-      }
     }
   }
+}
+
+// Reply tokens expire quickly, so one slow answer must not hold up other senders.
+async function processEvents(events) {
+  await Promise.all(events.map(processEvent));
 }
 
 function createServer() {
@@ -163,7 +227,7 @@ function createServer() {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "no-store");
 
-    if (req.method === "GET" && (req.url === "/" || req.url === "/health")) {
+    if (req.method === "GET") {
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("株式会社One LINE AI Bot is running");
       return;
@@ -206,15 +270,19 @@ function createServer() {
         eventCount: payload.events.length
       });
 
-      void processEvents(payload.events).catch((error) => {
+      const work = processEvents(payload.events).catch((error) => {
         console.error("Webhook background processing failed", {
           name: error?.name || "Error"
         });
-      });
+      }).finally(() => pendingWork.delete(work));
+      pendingWork.add(work);
     } catch (error) {
       if (res.headersSent) return;
       const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
-      res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
+      res.writeHead(status, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Connection": "close"
+      });
       res.end(status === 413 ? "Payload Too Large" : "Request Failed");
       console.error("Webhook request rejected", { status });
     }
@@ -222,6 +290,12 @@ function createServer() {
 }
 
 if (require.main === module) {
+  for (const name of ["OPENAI_API_KEY", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"]) {
+    if (!process.env[name]) console.error(name + " is not set");
+  }
+  if (allowedUserIds().size === 0) {
+    console.warn("LINE_ALLOWED_USER_IDS is not set: anyone who can message this account can use the AI");
+  }
   const server = createServer();
   server.requestTimeout = 30_000;
   server.headersTimeout = 15_000;
@@ -229,7 +303,11 @@ if (require.main === module) {
   server.listen(PORT, "0.0.0.0", () => {
     console.info("LINE AI Bot running on port " + PORT);
   });
-  const shutdown = () => server.close(() => process.exit(0));
+  // Finish replies already in progress before a deploy or restart stops the process.
+  const shutdown = () => server.close(async () => {
+    await Promise.allSettled([...pendingWork]);
+    process.exit(0);
+  });
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
 }
@@ -239,5 +317,6 @@ module.exports = {
   verifySignature,
   readRequestBody,
   extractOutputText,
-  claimEvent
+  claimEvent,
+  consumeDailyQuota
 };

@@ -8,7 +8,8 @@ const {
   verifySignature,
   readRequestBody,
   extractOutputText,
-  claimEvent
+  claimEvent,
+  consumeDailyQuota
 } = require("./server");
 
 test("LINE signature is verified against the raw body", () => {
@@ -49,4 +50,168 @@ test("health endpoint responds without calling external services", async (t) => 
   const response = await fetch("http://127.0.0.1:" + server.address().port + "/health");
   assert.equal(response.status, 200);
   assert.match(await response.text(), /LINE AI Bot is running/);
+});
+
+const SECRET = "test-channel-secret";
+const realFetch = globalThis.fetch;
+
+// Starts the real server with OpenAI and LINE replaced by local stubs.
+async function startBot(t, { env = {}, openai } = {}) {
+  const settings = {
+    LINE_CHANNEL_SECRET: SECRET,
+    LINE_CHANNEL_ACCESS_TOKEN: "test-access-token",
+    OPENAI_API_KEY: "test-openai-key",
+    LINE_ALLOWED_USER_IDS: "",
+    LINE_DAILY_LIMIT: "",
+    LINE_DAILY_TOTAL_LIMIT: "",
+    ...env
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, settings);
+  const asked = [];
+  const replies = [];
+  const waiters = [];
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    if (url.startsWith("https://api.openai.com/")) {
+      const question = body.input[0].content[0].text;
+      asked.push(question);
+      if (openai) return openai(question);
+      return Response.json({ output_text: "answer:" + question });
+    }
+    assert.equal(url, "https://api.line.me/v2/bot/message/reply");
+    replies.push({ token: body.replyToken, text: body.messages[0].text });
+    for (const waiter of waiters.splice(0)) waiter();
+    return Response.json({});
+  };
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    globalThis.fetch = realFetch;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const url = "http://127.0.0.1:" + server.address().port + "/webhook";
+  const post = (body, signature) => realFetch(url, {
+    method: "POST",
+    headers: {
+      "x-line-signature": signature ??
+        crypto.createHmac("sha256", SECRET).update(body).digest("base64")
+    },
+    body
+  });
+  return {
+    asked,
+    replies,
+    post,
+    send: (...events) => post(JSON.stringify({ events })),
+    async waitForReplies(count) {
+      while (replies.length < count) await new Promise((resolve) => waiters.push(resolve));
+    }
+  };
+}
+
+function textEvent(userId, text, extra = {}) {
+  return {
+    type: "message",
+    webhookEventId: crypto.randomUUID(),
+    replyToken: "reply-" + text,
+    source: { type: "user", userId },
+    message: { type: "text", text },
+    ...extra
+  };
+}
+
+test("a signed message is answered, and a redelivery is not answered twice", async (t) => {
+  const bot = await startBot(t);
+  const event = textEvent("U-basic", "hello");
+  assert.equal((await bot.send(event)).status, 200);
+  await bot.waitForReplies(1);
+  assert.deepEqual(bot.replies, [{ token: "reply-hello", text: "answer:hello" }]);
+  await bot.send(event, textEvent("U-basic", "next"));
+  await bot.waitForReplies(2);
+  assert.deepEqual(bot.asked, ["hello", "next"]);
+});
+
+test("unsigned, malformed and oversized webhooks are rejected without using the AI", async (t) => {
+  const bot = await startBot(t);
+  assert.equal((await bot.post('{"events":[]}', "invalid")).status, 401);
+  assert.equal((await bot.post("not json")).status, 400);
+  assert.equal((await bot.post("{}")).status, 400);
+  assert.equal((await bot.post("x".repeat(1024 * 1024 + 1))).status, 413);
+  assert.deepEqual(bot.asked, []);
+});
+
+test("only allowlisted users reach the AI when an allowlist is set", async (t) => {
+  const bot = await startBot(t, { env: { LINE_ALLOWED_USER_IDS: "U-owner, U-staff" } });
+  await bot.send(textEvent("U-staff", "ok"));
+  await bot.waitForReplies(1);
+  await bot.send(textEvent("U-stranger", "direct"));
+  await bot.waitForReplies(2);
+  await bot.send(textEvent("U-stranger", "group", {
+    source: { type: "group", groupId: "G1", userId: "U-stranger" }
+  }));
+  await bot.waitForReplies(3);
+  assert.deepEqual(bot.asked, ["ok"]);
+  assert.match(bot.replies[1].text, /未登録[\s\S]*U-stranger/);
+  assert.match(bot.replies[2].text, /未登録/);
+  assert.doesNotMatch(bot.replies[2].text, /U-stranger/);
+});
+
+test("the daily limit stops AI calls and tells the user", async (t) => {
+  const bot = await startBot(t, { env: { LINE_DAILY_LIMIT: "1" } });
+  await bot.send(textEvent("U-limit", "first"));
+  await bot.waitForReplies(1);
+  await bot.send(textEvent("U-limit", "second"));
+  await bot.waitForReplies(2);
+  assert.deepEqual(bot.asked, ["first"]);
+  assert.match(bot.replies[1].text, /利用上限/);
+});
+
+test("quota is per sender with a shared cap and resets at midnight in Japan", (t) => {
+  process.env.LINE_DAILY_LIMIT = "2";
+  process.env.LINE_DAILY_TOTAL_LIMIT = "3";
+  t.after(() => {
+    delete process.env.LINE_DAILY_LIMIT;
+    delete process.env.LINE_DAILY_TOTAL_LIMIT;
+  });
+  const beforeMidnight = Date.parse("2030-01-01T23:59:00+09:00");
+  const use = (userId, now = beforeMidnight) => consumeDailyQuota({ userId }, now);
+  assert.deepEqual([use("a"), use("a"), use("a")], [true, true, false]);
+  assert.deepEqual([use("b"), use("c")], [true, false]);
+  assert.equal(use("a", Date.parse("2030-01-02T00:00:00+09:00")), true);
+});
+
+test("a slow answer does not delay another sender", async (t) => {
+  let finishSlow;
+  const bot = await startBot(t, {
+    openai: (question) => question === "slow"
+      ? new Promise((resolve) => { finishSlow = () => resolve(Response.json({ output_text: "late" })); })
+      : Response.json({ output_text: "quick" })
+  });
+  await bot.send(textEvent("U-slow", "slow"), textEvent("U-fast", "fast"));
+  await bot.waitForReplies(1);
+  assert.equal(bot.replies[0].text, "quick");
+  finishSlow();
+  await bot.waitForReplies(2);
+  assert.equal(bot.replies[1].text, "late");
+});
+
+test("an AI failure sends an apology and keeps message text out of the logs", async (t) => {
+  const logged = [];
+  for (const level of ["info", "warn", "error", "log"]) {
+    t.mock.method(console, level, (...args) => logged.push(JSON.stringify(args)));
+  }
+  const bot = await startBot(t, {
+    openai: () => Response.json({ error: { message: "upstream-detail" } }, { status: 500 })
+  });
+  await bot.send(textEvent("U-private", "private-message"));
+  await bot.waitForReplies(1);
+  assert.match(bot.replies[0].text, /エラーが発生しました/);
+  assert.ok(logged.length > 0);
+  assert.doesNotMatch(logged.join("\n"), /private-message|upstream-detail|U-private/);
 });
