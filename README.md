@@ -16,7 +16,7 @@
 | `OPENAI_API_KEY` | はい | OpenAI |
 | `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。未設定なら誰でも使える |
 | `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
-| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報を登録できる |
+| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報・経費・売上を登録できる |
 
 ## LINEでの日報登録
 
@@ -26,4 +26,9 @@
 
 LINEログインとMessaging APIのチャネルは、同じプロバイダーに置く必要があります。別のプロバイダーだとユーザーIDが一致せず、登録できません。
 
-使い方は、Botに「日報」と送ると表示されます。AIが整理した内容を本人が確認し、「日報を登録」を押すと保存されます。
+## LINEでの経費・売上登録
+
+上の設定に加えて、`apps-script/Code.gs` の最新版をApps Scriptに反映してください(`appendFinancialRecord` を使います)。
+登録できるのは、「13 LINE連携」で権限が「管理者」、状態が「有効」の人だけです。
+
+使い方は、Botに「日報」「経費」「売上」と送ると表示されます。AIが整理した内容を本人が確認し、「登録」を押すと保存されます。

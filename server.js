@@ -2,7 +2,7 @@
 
 const http = require("node:http");
 const crypto = require("node:crypto");
-const dailyReport = require("./line-daily-report");
+const chatForms = [require("./line-daily-report"), require("./line-finance")];
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -205,9 +205,9 @@ async function processEvent(event) {
       return;
     }
     // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
-    const isReport = dailyReport.handles(message, event.source);
-    if (isReport) {
-      const result = await dailyReport.handleCommand(message, event.source.userId);
+    const form = chatForms.find((item) => item.handles(message, event.source));
+    if (form) {
+      const result = await form.handleCommand(message, event.source.userId);
       if (result) {
         await replyToLINE(event.replyToken, result.text, result.choices);
         return;
@@ -218,8 +218,8 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, "本日の利用上限に達しました。明日またお試しください。");
       return;
     }
-    if (isReport) {
-      const result = await dailyReport.createDraft(message, event.source.userId, requestOpenAI);
+    if (form) {
+      const result = await form.createDraft(message, event.source.userId, requestOpenAI);
       await replyToLINE(event.replyToken, result.text, result.choices);
       return;
     }

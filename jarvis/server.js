@@ -12,6 +12,7 @@ const { commandCenterDashboardPage } = require("./command-center-dashboard");
 const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, buildCompanyOverview, filterDailyReports } = require("./core/company-reader");
 const { buildDailyReportAnalytics } = require("./core/company-analytics");
 const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialSheets, readReceivablesSheets } = require("./core/financial-sheet-reader");
+const { saveLineFinanceEntry } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
 const { SUBSIDY_SOURCES, PRIORITY_TOPICS, REPORT_FIELDS } = require("./core/subsidy-monitor");
 const { getVideoWorkflow } = require("./core/video-workflow");
@@ -563,6 +564,12 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         const d=await readJson(req);
         if (!/^U[0-9a-f]{32}$/i.test(d.lineUserId||"")||!/^DR-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.reportId||"")) return json(res,400,{ok:false,error:"Invalid LINE Bot request"});
         return await saveDailyReport(res,d,d.lineUserId,d.reportId);
+      }
+      // LINE Botからの経費・売上保存: 管理者のLINE連携が有効な本人だけを許可する。
+      if (req.method==="POST" && url.pathname==="/v1/line-bot/finance") {
+        if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
+        if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
+        return json(res,201,await saveLineFinanceEntry({input:await readJson(req),callSheets,now}));
       }
       // 初回管理者登録: LINE公式IDトークンで本人確認し、EMP003の本人の申請だけを対象にする。
       if (req.method==="POST" && url.pathname==="/v1/line/admin/bootstrap") {
