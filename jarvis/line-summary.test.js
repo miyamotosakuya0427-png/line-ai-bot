@@ -221,3 +221,18 @@ test("one site written in different ways is one site, as in the site profit", as
   const profitText = (await profit.handleCommand("今月の収支", ADMIN, NOW)).text;
   assert.match(profitText, /A邸[^\n]*\n 差引840円/);
 });
+
+test("different sites are never added together because their names look alike", async (t) => {
+  const profit = require("../line-site-profit");
+  const long = "長".repeat(60);
+  const withId = (row, id) => Object.assign(row, { 2: id });
+  const { ask } = await start(t, {
+    sales: [sale("2026-12-01", long + "北", 9000), sale("2026-12-01", long + "南", 8000),
+      withId(sale("2026-12-01", "A邸", 700), "S-1"), withId(sale("2026-12-01", "A邸", 60), "S-2"), sale("2026-12-01", "A邸（S-1）", 5)],
+    extra: { "01 従業員": [["従業員ID", "氏名", "LINE表示名", "職種", "役職", "単価", "電話番号", "入社日", "登録日", "状態", "備考"]] }
+  });
+  const { text } = await ask(ADMIN);
+  for (const line of [`・${long}北\n 売上9,000円`, `・${long}南\n 売上8,000円`, "・A邸（S-1）\n 売上700円", "・A邸（S-2）\n 売上60円", " 売上5円"]) assert.ok(text.includes(line), line);
+  const profitText = (await profit.handleCommand("今月の収支", ADMIN, NOW)).text;
+  for (const amount of ["9,000", "8,000", "700", "60", "5"]) assert.ok(profitText.includes(`\n 差引${amount}円`), amount);
+});

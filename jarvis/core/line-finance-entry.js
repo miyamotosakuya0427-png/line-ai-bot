@@ -151,13 +151,16 @@ async function summarizeMoney(month, script, callSheets) {
   for (const [key, { rows }] of [["salesNet", sales], ["expenseNet", expenses]]) {
     for (const row of rows) {
       const label = siteLabel(siteOf(row));
-      if (!sites.has(label)) sites.set(label, { name: row.siteName || row.siteId || "現場名なし", salesNet: 0, expenseNet: 0 });
+      if (!sites.has(label)) sites.set(label, { label, name: row.siteName || row.siteId || "現場名なし", salesNet: 0, expenseNet: 0 });
       sites.get(label)[key] += row.amountYen;
     }
   }
+  const list = [...sites.values()].sort((a, b) => b.salesNet - a.salesNet || b.expenseNet - a.expenseNet);
+  // Sites with the same name but different IDs are told apart by the label, which has the ID.
+  const isShared = ({ name }) => list.filter((site) => site.name === name).length > 1;
   return {
-    sales: sales.total, expenses: expenses.total, siteCount: sites.size,
-    sites: [...sites.values()].sort((a, b) => b.salesNet - a.salesNet || b.expenseNet - a.expenseNet).slice(0, MAX_SUMMARY_SITES)
+    sales: sales.total, expenses: expenses.total, siteCount: list.length,
+    sites: list.slice(0, MAX_SUMMARY_SITES).map((site) => ({ name: isShared(site) ? site.label : site.name, salesNet: site.salesNet, expenseNet: site.expenseNet }))
   };
 }
 
