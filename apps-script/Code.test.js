@@ -178,3 +178,21 @@ test("initial admin bootstrap rejects a LINE identity that differs from the allo
   assert.equal(response.error, "Initial administrator is not authorized");
   assert.equal(ss.sheets["13 LINE連携"].rows[1][7], "確認待ち");
 });
+
+test("financial records are appended once and only to a sheet with the approved headers", () => {
+  const app = loadAppsScript();
+  const expense = ["経費ID", "日付", "現場ID", "現場名", "区分", "項目", "支払先", "税抜金額", "消費税", "税込金額", "支払方法", "領収書URL", "備考", "登録日時"];
+  const sheet = makeSheet([expense]);
+  const ss = { getSheetByName: name => name === "05 経費" ? sheet : name === "04 売上" ? makeSheet([["別の見出し"]]) : null };
+  const row = ["EX-1", "2026-12-31", "", "", "燃料費", "=HYPERLINK(1)", "+81", 6182, 618, 6800, "", "", "", "t"];
+  const send = data => JSON.parse(app.appendFinancialRecord(ss, data).content);
+  assert.deepEqual(send({ sheetName: "05 経費", row }), { ok: true, saved: true });
+  assert.deepEqual(send({ sheetName: "05 経費", row }), { ok: true, saved: true, duplicate: true });
+  assert.equal(sheet.rows.length, 2);
+  assert.equal(sheet.rows[1][5], "'=HYPERLINK(1)");
+  assert.equal(sheet.rows[1][6], "'+81");
+  assert.equal(sheet.rows[1][9], 6800);
+  assert.equal(send({ sheetName: "04 売上", row: Array(12).fill("x") }).ok, false);
+  assert.equal(send({ sheetName: "01 従業員", row }).ok, false);
+  assert.equal(send({ sheetName: "05 経費", row: row.slice(1) }).ok, false);
+});
