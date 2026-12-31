@@ -41,6 +41,8 @@ function indexHeaders(row, expected, sheetName) {
   return new Map(expected.map((name,index)=>[name,index]));
 }
 function cell(row, map, key) { return row[map.get(key)]??""; }
+// Expenses that may already contain the labour cost calculated from daily reports.
+const LABOR=/外注|人工|労務|人件費|給与|給料|賃金|日当/;
 // Rows entered in LINE have a site name but no site ID. They join the site whose ID
 // other rows give for the same name; a name with no ID, or with several, is its own site.
 // Labels leave out site names unless asked, because the totals are also sent to the AI.
@@ -62,7 +64,8 @@ function createSiteLabeler(rows,includeSiteNames) {
     return unnamed.get(plain(name));
   };
 }
-function readFinancialSheets({salesRows,expenseRows,includeSiteNames=false}) {
+// Individual sales and expenses, and the function that names the site of a row.
+function readFinancialRecords({salesRows,expenseRows,includeSiteNames=false}) {
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
@@ -79,13 +82,17 @@ function readFinancialSheets({salesRows,expenseRows,includeSiteNames=false}) {
       const date=parseDate(cell(row,map,"日付"));
       const amountYen=parseSignedYen(cell(row,map,net));
       if (!date||amountYen===null||parseSignedYen(cell(row,map,gross))===null) continue;
-      records.push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen});
+      records.push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen,isLabor:kind==="expense"&&LABOR.test(category(row)+" "+cell(row,map,"項目"))});
       count++;
     }
     return {count,skipped:filled.length-count};
   };
   const sales=readKind(salesRows,salesMap,{kind:"revenue",net:"税抜売上",gross:"税込売上",category:()=>"工事売上"});
   const expenses=readKind(expenseRows,expenseMap,{kind:"expense",net:"税抜金額",gross:"税込金額",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
+  return {records,sales,expenses,siteLabel};
+}
+function readFinancialSheets(input) {
+  const {records,sales,expenses}=readFinancialRecords(input);
   const skippedRows=sales.skipped+expenses.skipped;
   return {...summarizeFinancialRecords(records),salesRecordCount:sales.count,expenseRecordCount:expenses.count,
     skippedSalesRows:sales.skipped,skippedExpenseRows:expenses.skipped,
@@ -146,4 +153,4 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   };
 }
 
-module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialSheets,readReceivablesSheets,parseDate,parseYen};
+module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen};

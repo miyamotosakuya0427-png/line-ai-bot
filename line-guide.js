@@ -22,13 +22,14 @@ const GUIDE = `LINEでできること
 【管理者だけ】
 ・売上 … 書き方の説明
 ・経費承認 … 申請の承認・却下
+・今月の収支 … 人件費を入れた現場別の収支
 ・今日の未提出 … 日報が届いていない人
 ・集計と勤怠は、会社全体が表示されます
 
 「今月」は「先月」「12月」にも変えられます。
 それ以外の文章には、AIが答えます。`;
 
-const CHOICES = ["日報", "日報一覧", "経費", "経費状況", "今月の勤怠", "今月の集計", "売上", "経費承認", "今日の未提出"];
+const CHOICES = ["日報", "日報一覧", "経費", "経費状況", "今月の勤怠", "今月の集計", "売上", "経費承認", "今月の収支", "今日の未提出"];
 
 function handles(message, source) {
   return isConfigured() && source?.type === "user" && Boolean(source.userId) && COMMAND.test(message);

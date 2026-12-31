@@ -1,5 +1,5 @@
 "use strict";
-const { parseDate } = require("./financial-sheet-reader");
+const { parseDate, parseYen } = require("./financial-sheet-reader");
 
 const EMPLOYEE_SHEET = "01 従業員";
 const DAILY_REPORT_SHEET = "03 日報";
@@ -29,6 +29,13 @@ function readEmployees(rows) {
     title: String(row[4] ?? "").trim(),
     status: String(row[9] ?? "").trim()
   })).filter(row => row.employeeId && row.name);
+}
+
+// Pay per day by employee ID. Kept out of readEmployees, whose result is shown to API users.
+function readDayRates(rows) {
+  return new Map(normalizeRows(rows, EMPLOYEE_HEADERS, EMPLOYEE_SHEET)
+    .map(row => [String(row[0] ?? "").trim(), parseYen(String(row[5] ?? "").replace(/円\s*$/, ""))])
+    .filter(([employeeId, rate]) => employeeId && rate > 0));
 }
 
 // Sheets may display 2026/12/31 and 8:00 for what was saved as 2026-12-31 and 08:00.
@@ -110,4 +117,4 @@ function filterDailyReports(reports, { from, to, limit = 20 } = {}) {
     .slice(0, limit);
 }
 
-module.exports = { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, EMPLOYEE_HEADERS, DAILY_REPORT_HEADERS, readEmployees, readDailyReports, countUnreadableReports, buildCompanyOverview, filterDailyReports };
+module.exports = { readDayRates, EMPLOYEE_SHEET, DAILY_REPORT_SHEET, EMPLOYEE_HEADERS, DAILY_REPORT_HEADERS, readEmployees, readDailyReports, countUnreadableReports, buildCompanyOverview, filterDailyReports };
