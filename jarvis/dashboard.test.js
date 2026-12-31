@@ -33,3 +33,10 @@ test("dashboard approval controls render and embedded JavaScript parses",()=>{
  assert.ok(match,"dashboard script must exist");
  assert.doesNotThrow(()=>new vm.Script(match[1]));
 });
+
+test("dashboard sends the owner token only to owner-only routes",()=>{
+ const source=/function needsOwner\(path\)\{.*\}/.exec(dashboardPage())[0];
+ const needsOwner=vm.runInNewContext("("+source+")");
+ for(const path of ["/v1/approvals?limit=100","/v1/approvals/x/decision","/v1/content/approvals","/v1/content/videos/V01/review"])assert.equal(needsOwner(path),true,path);
+ for(const path of ["/v1/jobs?limit=30","/v1/content/batches?limit=200","/v1/content/videos/V01/draft"])assert.equal(needsOwner(path),false,path);
+});
