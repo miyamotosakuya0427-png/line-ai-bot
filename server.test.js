@@ -291,3 +291,26 @@ test("an expense goes through the signed webhook, confirmation and JARVIS", asyn
   assert.equal(sent[0].amountYen, 6800);
   assert.equal(sent[0].lineUserId, "U-admin");
 });
+
+test("text from outside never reaches the logs through error fields", async (t) => {
+  const logged = [];
+  for (const level of ["info", "warn", "error", "log"]) {
+    t.mock.method(console, level, (...args) => logged.push(JSON.stringify(args)));
+  }
+  const failures = {
+    code: () => Response.json({ error: { code: "FAKE-SECRET-code", type: "FAKE-SECRET-type" } }, { status: 400 }),
+    name: () => { throw Object.assign(new Error("FAKE-SECRET-message"), { name: "FAKE-SECRET-name", cause: { code: "FAKE-SECRET-cause" } }); },
+    html: () => new Response("FAKE-SECRET-body", { status: 502 }),
+    quota: () => Response.json({ error: { code: "insufficient_quota" } }, { status: 429 }),
+    timeout: () => { throw new DOMException("FAKE-SECRET-timeout", "TimeoutError"); }
+  };
+  const bot = await startBot(t, { openai: (question) => failures[question]() });
+  for (const [index, kind] of Object.keys(failures).entries()) {
+    await bot.send(textEvent("FAKE-SECRET-user", kind));
+    await bot.waitForReplies(index + 1);
+  }
+  const output = logged.join("\n");
+  assert.doesNotMatch(output, /FAKE-SECRET/);
+  assert.match(output, /insufficient_quota/);
+  assert.match(output, /TimeoutError/);
+});

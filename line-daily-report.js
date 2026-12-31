@@ -4,6 +4,7 @@
 // The AI only fills in the form; nothing is saved until the sender confirms it,
 // and JARVIS checks that the sender is a linked employee.
 const crypto = require("node:crypto");
+const { errorName } = require("./safe-log");
 
 const SAVE = "日報を登録";
 const CANCEL = "日報をやめる";
@@ -92,7 +93,7 @@ async function save(draft, userId) {
     status = response.status;
     result = await response.json();
   } catch (error) {
-    console.error("Daily report request failed", { name: error?.name || "Error" });
+    console.error("Daily report request failed", { name: errorName(error) });
   }
 
   if (status === 201 && result?.saved === true) {

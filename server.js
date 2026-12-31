@@ -2,6 +2,7 @@
 
 const http = require("node:http");
 const crypto = require("node:crypto");
+const { errorName, openAIErrorCode } = require("./safe-log");
 const chatForms = [require("./line-daily-report"), require("./line-finance")];
 
 const PORT = Number(process.env.PORT || 3000);
@@ -75,7 +76,10 @@ async function requestOpenAI(body) {
   });
 
   if (!response.ok) {
-    console.error("OpenAI API request failed", { status: response.status });
+    console.error("OpenAI API request failed", {
+      status: response.status,
+      code: await openAIErrorCode(response)
+    });
     throw new Error("OpenAI API request failed");
   }
 
@@ -228,7 +232,7 @@ async function processEvent(event) {
     console.info("LINE event processed", { type: event.type });
   } catch (error) {
     console.error("LINE event processing failed", {
-      name: error?.name || "Error"
+      name: errorName(error)
     });
     try {
       await replyToLINE(
@@ -237,7 +241,7 @@ async function processEvent(event) {
       );
     } catch (replyError) {
       console.error("LINE fallback reply failed", {
-        name: replyError?.name || "Error"
+        name: errorName(replyError)
       });
     }
   }
@@ -298,7 +302,7 @@ function createServer() {
 
       const work = processEvents(payload.events).catch((error) => {
         console.error("Webhook background processing failed", {
-          name: error?.name || "Error"
+          name: errorName(error)
         });
       }).finally(() => pendingWork.delete(work));
       pendingWork.add(work);
