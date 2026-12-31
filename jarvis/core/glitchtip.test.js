@@ -39,6 +39,8 @@ test("initializes Sentry-compatible SDK with privacy-safe defaults", () => {
         authorization: "Bearer secret",
         Cookie: "session=secret",
         "x-api-key": "secret",
+        "X-Task-Registry-Authorization": "Bearer secret",
+        "x-line-signature": "secret",
         "content-type": "application/json"
       },
       data: { private: "payload" },
