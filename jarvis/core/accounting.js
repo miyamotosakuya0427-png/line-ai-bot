@@ -184,6 +184,8 @@ function buildReportCsv({ month, to = month, months = [], profit, attendance, ac
       ["", "売上", "経費", "人件費", "差引"],
       ...[{ name: "合計", ...profit.total }, ...profit.sites].map((site) => [site.name, site.salesYen, site.expenseYen, site.laborYen, site.profitYen]),
       ["人件費は「単価 × 日報が出た日数」です。残業や半日の調整はしていません"],
+      ...[["売上", profit.held.sales], ["経費", profit.held.expenses]].filter(([, held]) => held.count)
+        .map(([name, held]) => [`保留にした${name}(IDの重複か金額の不一致。上の金額に入っていない)`, held.count, held.yen]),
       ...(profit.daysWithoutRate ? [["単価が空欄で人件費に入っていない日数", profit.daysWithoutRate]] : []),
       ...(profit.peopleWithoutReport ? [["本人の日報がなく人件費に入っていない延べ人数", profit.peopleWithoutReport]] : []),
       ...(profit.possibleDoubleYen ? [["人件費と二重の可能性がある経費(外注費・給与など)", profit.possibleDoubleYen]] : [])

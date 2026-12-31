@@ -9,8 +9,10 @@ const bot = require("../line-summary");
 const NOW = Date.parse("2026-12-31T03:00:00Z");
 const REPORT_HEADERS = require("node:fs").readFileSync(require.resolve("../apps-script/Code.gs"), "utf8")
   .match(/const DAILY_REPORT_HEADERS = (\[[\s\S]*?\]);/)[1];
-const sale = (date, site, net) => ["SA", date, "", site, "", "工事", net, net / 10, net * 1.1, "", "", ""];
-const expense = (date, site, net) => ["EX", date, "", site, "経費", "材料", "", net, net / 10, net * 1.1, "", "", "", ""];
+let recordNumber = 0;
+const withTax = (net) => [net, Math.floor(net / 10), net + Math.floor(net / 10)];
+const sale = (date, site, net) => ["SA-" + ++recordNumber, date, "", site, "", "工事", ...withTax(net), "", "", ""];
+const expense = (date, site, net) => ["EX-" + ++recordNumber, date, "", site, "経費", "材料", "", ...withTax(net), "", "", "", ""];
 const report = (date, employee, site, start, end, workers = 1) =>
   ["DR", "", date, employee, "", site, "作業", start, end, 60, workers, "", "", ""];
 

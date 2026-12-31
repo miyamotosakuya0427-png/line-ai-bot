@@ -52,6 +52,7 @@ async function listBudgets({ input, callSheets }) {
     // Costs of an ambiguous site are only partly known, so it is over budget only when that part already is.
     unknownCount: sites.filter((site) => site.ambiguous && site.usedYen <= site.budgetYen).length,
     overCount: sites.filter((site) => site.usedYen > site.budgetYen).length,
+    heldExpenses: result.held.expenses,
     daysWithoutRate: result.daysWithoutRate, peopleWithoutReport: result.peopleWithoutReport,
     skipped: { expenses: result.skipped.expenses, reports: result.skipped.reports, budgets: skipped }
   };

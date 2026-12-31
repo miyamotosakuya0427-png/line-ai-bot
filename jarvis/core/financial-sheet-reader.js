@@ -88,36 +88,42 @@ function readFinancialRecords({salesRows:rawSalesRows,expenseRows,includeSiteNam
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
-  const records=[];
+  // As in the tax check: a repeated ID or amounts that do not add up stay out of the totals.
+  const records=[], held=[];
   const siteOf=(row,map)=>({id:String(cell(row,map,"現場ID")).trim(),name:String(cell(row,map,"現場名")).trim()});
   const siteLabel=createSiteLabeler([
     ...salesRows.slice(1).map(row=>siteOf(row,salesMap)),...expenseRows.slice(1).map(row=>siteOf(row,expenseMap))
   ],includeSiteNames);
   // One unreadable row must not hide the whole total, so it is counted instead.
-  const readKind=(rows,map,{kind,net,gross,category})=>{
+  const readKind=(rows,map,{kind,id,net,gross,category})=>{
+    const idOf=row=>String(cell(row,map,id)).trim();
+    const idCount=new Map();
+    for (const row of rows.slice(1)) idCount.set(idOf(row),(idCount.get(idOf(row))||0)+1);
     const filled=rows.slice(1).filter(row=>row.some(value=>String(value??"").trim()));
-    let count=0;
+    let count=0,heldCount=0;
     for (const row of filled) {
       const date=parseDate(cell(row,map,"日付"));
       const amountYen=parseSignedYen(cell(row,map,net));
-      if (!date||amountYen===null||parseSignedYen(cell(row,map,gross))===null) continue;
-      records.push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen,isLabor:kind==="expense"&&LABOR.test(category(row)+" "+cell(row,map,"項目"))});
-      count++;
+      const grossYen=parseSignedYen(cell(row,map,gross)), taxYen=parseSignedYen(cell(row,map,"消費税"));
+      if (!date||amountYen===null||grossYen===null) continue;
+      const isHeld=(idOf(row)&&idCount.get(idOf(row))>1)||(taxYen!==null&&amountYen+taxYen!==grossYen);
+      (isHeld?held:records).push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen,isLabor:kind==="expense"&&LABOR.test(category(row)+" "+cell(row,map,"項目"))});
+      if (isHeld) heldCount++; else count++;
     }
-    return {count,skipped:filled.length-count};
+    return {count,held:heldCount,skipped:filled.length-count-heldCount};
   };
-  const sales=readKind(salesRows,salesMap,{kind:"revenue",net:"税抜売上",gross:"税込売上",category:()=>"工事売上"});
-  const expenses=readKind(expenseRows,expenseMap,{kind:"expense",net:"税抜金額",gross:"税込金額",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
-  return {records,sales,expenses,siteLabel};
+  const sales=readKind(salesRows,salesMap,{kind:"revenue",id:"売上ID",net:"税抜売上",gross:"税込売上",category:()=>"工事売上"});
+  const expenses=readKind(expenseRows,expenseMap,{kind:"expense",id:"経費ID",net:"税抜金額",gross:"税込金額",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
+  return {records,held,sales,expenses,siteLabel};
 }
 function readFinancialSheets(input) {
   const {records,sales,expenses}=readFinancialRecords(input);
-  const skippedRows=sales.skipped+expenses.skipped;
+  const skippedRows=sales.skipped+expenses.skipped, heldRows=sales.held+expenses.held;
   return {...summarizeFinancialRecords(records),salesRecordCount:sales.count,expenseRecordCount:expenses.count,
-    skippedSalesRows:sales.skipped,skippedExpenseRows:expenses.skipped,
+    skippedSalesRows:sales.skipped,skippedExpenseRows:expenses.skipped,heldSalesRows:sales.held,heldExpenseRows:expenses.held,
     sourceSheets:[SALES_SHEET,EXPENSE_SHEET],
     basis:"税抜売上－税抜経費の登録済みデータ。外注費・材料費など別タブとの二重計上を避けるため、ここでは売上・経費タブのみを集計。",
-    completeness:"各シートの全件を集計。"+(skippedRows?`日付または金額を読めない${skippedRows}行（売上${sales.skipped}行、経費${expenses.skipped}行）は含みません。`:"")+"請求・入金・未収金、未登録原価、税務上の利益とは異なります。"};
+    completeness:"各シートの全件を集計。"+(skippedRows?`日付または金額を読めない${skippedRows}行（売上${sales.skipped}行、経費${expenses.skipped}行）は含みません。`:"")+(heldRows?`IDの重複か金額の不一致がある${heldRows}行（売上${sales.held}行、経費${expenses.held}行）は、確認が必要なため含みません。`:"")+"請求・入金・未収金、未登録原価、税務上の利益とは異なります。"};
 }
 function isSoundInvoice({amountYen,receivedYen,outstandingYen},rowsWithId) {
   return rowsWithId===1&&outstandingYen>=0&&receivedYen+outstandingYen===amountYen;

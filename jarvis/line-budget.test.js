@@ -7,7 +7,8 @@ const { DAILY_REPORT_HEADERS, EMPLOYEE_HEADERS } = require("./core/company-reade
 const { SALES_HEADERS, EXPENSE_HEADERS } = require("./core/financial-sheet-reader");
 const bot = require("../line-budget");
 
-const expense = (date, site, net, id = "") => ["EX", date, id, site, "材料費", "品", "", net, 0, net, "", "", "", ""];
+let number = 0;
+const expense = (date, site, net, id = "") => ["EX-" + ++number, date, id, site, "材料費", "品", "", net, 0, net, "", "", "", ""];
 async function start(t, expenses = []) {
   const app = await startFlow(t, bot, {
     "04 売上": [[...SALES_HEADERS]], "05 経費": [[...EXPENSE_HEADERS], ...expenses],
@@ -79,4 +80,11 @@ test("a site name shared by several site IDs is pointed out, because its costs c
   await app.set("予算 A邸 1万円");
   assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・Ａ邸 ⚠予算超過\n[^・]*少なくとも10,000円の超過/);
   assert.equal(text.match(/現場IDが複数/g).length, 1);
+});
+
+test("an expense entered twice does not use up the budget, and is pointed out", async (t) => {
+  const twice = expense("2026-12-01", "A邸", 70000);
+  const app = await start(t, [twice, [...twice], expense("2026-12-02", "A邸", 10000)]);
+  await app.set("予算 A邸 10万円");
+  assert.match((await app.say(ADMIN, "予算一覧")).text, /のうち30,000円\(30%\)[\s\S]*入れていない経費:2件 140,000円/);
 });
