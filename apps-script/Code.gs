@@ -474,6 +474,8 @@ const INVOICE_SHEET = "09 請求";
 const INVOICE_HEADERS = ["請求ID", "請求書番号", "発行日", "支払期限", "現場ID", "現場名", "得意先", "税抜金額", "消費税", "請求金額", "入金済額", "未入金額", "状態", "備考"];
 const PAYMENT_SHEET = "10 入金";
 const PAYMENT_HEADERS = ["入金ID", "入金日", "請求ID", "現場ID", "現場名", "得意先", "入金額", "入金方法", "口座", "備考"];
+// 備考に残す、登録する前の入金済額。同じ入金がもう一度届いたときの確認に使う。
+const PAYMENT_BEFORE = /^登録前の入金済額:(\d+)円$/;
 
 /** シートがなければ見出し付きで作る。見出しが違うシートには書かず、エラーにする。 */
 function openSheet(ss, name, headers) {
@@ -544,9 +546,18 @@ function recordPayment(ss, data) {
     if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date ||
       String(row[7]).trim() !== String(data.method || "").trim())) return refuse("conflict");
     if (sent.length > 1) return refuse("duplicatePayment");
+    if (sent.length) {
+      // 登録前の入金済額は、送られてきた値ではなく、初回にシートへ残した値で確かめる。
+      const before = PAYMENT_BEFORE.exec(sent[0][9].trim());
+      if (!before) return refuse("unrepaired");
+      if (Number(before[1]) !== data.receivedYen) return refuse("conflict");
+    }
+    // この入金より後に追記された入金。IDの重複や読めない金額があれば、何も書かずに止める。
+    const later = sent.length ? paid.slice(paid.indexOf(sent[0]) + 1) : [];
+    const isSound = row => row[0].trim() !== "" && allPayments.filter(other => other[0] === row[0]).length === 1 &&
+      Number.isSafeInteger(yenAmount(row[6])) && yenAmount(row[6]) > 0;
+    if (!later.every(isSound) || (later.length && received === data.receivedYen)) return refuse("unrepaired");
     if (sent.length && received !== data.receivedYen) {
-      // 登録する前の入金済額 + 今回 + この入金より後に追記された入金。
-      const later = paid.slice(paid.indexOf(sent[0]) + 1);
       const expected = data.receivedYen + amount + later.reduce((sum, row) => sum + yenAmount(row[6]), 0);
       completeInvoice(invoices, index + 1, { gross: yenAmount(text("請求金額")), received: received, expected: expected, outstanding: outstanding, status: text("状態") });
       const left = settledBalance(invoices, index + 1, value => value === expected);
@@ -564,7 +575,7 @@ function recordPayment(ss, data) {
     ]);
     audit("開始");
     appendRowOnce(payments, [
-      paymentId, String(data.date), invoiceId, text("現場ID"), text("現場名"), text("得意先"), amount, String(data.method || ""), "", ""
+      paymentId, String(data.date), invoiceId, text("現場ID"), text("現場名"), text("得意先"), amount, String(data.method || ""), "", "登録前の入金済額:" + received + "円"
     ]);
     const first = column("入金済額") + 1;
     const formulas = invoices.getRange(index + 1, first, 1, 3).getFormulas()[0];
@@ -978,10 +989,13 @@ const SALES_BACKUP = "売上の控え ";
 function matchesSalesBackup(ss, sheet, addedColumn) {
   const backup = ss.getSheets().filter(item => item.getName().startsWith(SALES_BACKUP)).sort((a, b) => a.getName() < b.getName() ? 1 : -1)[0];
   if (!backup) return false;
-  const rows = sheet.getDataRange().getDisplayValues();
-  if (addedColumn && rows.some(row => row[addedColumn - 1] !== "")) return false;
-  const original = rows.map(row => row.filter((_, i) => i !== addedColumn - 1));
-  return JSON.stringify(original) === JSON.stringify(backup.getDataRange().getDisplayValues());
+  // 表示だけでなく、表示されない端数なども含めた実際の値も比べる。
+  return ["getDisplayValues", "getValues"].every(read => {
+    const rows = sheet.getDataRange()[read]();
+    if (addedColumn && rows.some(row => row[addedColumn - 1] !== "")) return false;
+    const original = rows.map(row => row.filter((_, i) => i !== addedColumn - 1));
+    return JSON.stringify(original) === JSON.stringify(backup.getDataRange()[read]());
+  });
 }
 
 function planSalesTaxColumn(ss) {
@@ -989,6 +1003,10 @@ function planSalesTaxColumn(ss) {
   if (!sheet) throw new Error("「04 売上」シートがありません。");
   const expected = FINANCIAL_HEADERS["04 売上"];
   if (headersMatch(sheet, expected)) return "done";
+  // 列を足すと数式の参照先が変わり、控えと同じかを確かめられない。
+  if (sheet.getRange(1, 1, sheet.getLastRow(), sheet.getLastColumn()).getFormulas().some(row => row.some(Boolean))) {
+    throw new Error("「04 売上」に数式があるため、変更しません。");
+  }
   if (headersMatch(sheet, OLD_SALES_HEADERS)) return "add";
   if (headersMatch(sheet, expected.map(name => name === "消費税" ? "" : name))) return "finish";
   throw new Error("「04 売上」の見出しが想定と異なるため、変更しません。");
