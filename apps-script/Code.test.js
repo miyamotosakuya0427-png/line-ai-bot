@@ -14,6 +14,7 @@ function makeSheet(initialRows) {
       return { getValues: () => rows.map(row => row.slice()) };
     },
     getLastRow() { return rows.length; },
+    getMaxRows() { return 1000; },
     getRange(row, column, numRows = 1, numColumns = 1) {
       return {
         getValue() { return rows[row - 1]?.[column - 1] ?? ""; },
