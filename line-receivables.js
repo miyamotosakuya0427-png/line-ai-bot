@@ -6,7 +6,7 @@
 const crypto = require("node:crypto");
 const { callJarvis, isConfigured } = require("./jarvis-client");
 const { createTurns, SUPERSEDED } = require("./draft-turns");
-const { japanDate, YEAR_RULE, futureMark, parseDay } = require("./draft-dates");
+const { japanDate, YEAR_RULE, futureMark, parseDay, parseAmount } = require("./draft-dates");
 const { amounts } = require("./line-finance");
 const { yen } = require("./line-summary");
 
@@ -138,15 +138,6 @@ async function selectInvoice(invoiceId, userId, now) {
       "「入金」に続けて、日付と金額を送ってください。", "例)入金 今日 50万円 振込"].join("\n"),
     choices: ["入金 今日 全額", "入金をやめる"]
   };
-}
-
-// "50万円", "1,234円" and "120万5,000円". Returns null for anything else.
-function parseAmount(word) {
-  const match = /^(?:([\d,]+(?:\.\d+)?)万)?([\d,]+)?円?$/.exec(word);
-  if (!match || (!match[1] && !match[2])) return null;
-  const number = (text) => Number((text || "0").replace(/,/g, ""));
-  const value = Math.round(number(match[1]) * 10000) + number(match[2]);
-  return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 function draftPayment(message, { invoice }, userId, now) {

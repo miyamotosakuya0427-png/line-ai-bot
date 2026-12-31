@@ -1,6 +1,6 @@
 "use strict";
 
-// Shared by the forms the AI fills in from chat messages.
+// Dates and amounts shared by the forms that read chat messages.
 const japanDate = (now) => new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 // Without this rule, "12月31日" sent on 1 January could become the end of the new year.
@@ -23,4 +23,13 @@ function parseDay(word, now) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
-module.exports = { japanDate, YEAR_RULE, futureMark, parseDay };
+// "50万円", "1,234円" and "120万5,000円". Returns null for anything else.
+function parseAmount(word) {
+  const match = /^(?:([\d,]+(?:\.\d+)?)万)?([\d,]+)?円?$/.exec(word);
+  if (!match || (!match[1] && !match[2])) return null;
+  const number = (text) => Number((text || "0").replace(/,/g, ""));
+  const value = Math.round(number(match[1]) * 10000) + number(match[2]);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+module.exports = { japanDate, YEAR_RULE, futureMark, parseDay, parseAmount };
