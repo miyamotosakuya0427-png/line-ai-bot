@@ -113,3 +113,24 @@ test("rejecting a request whose approval was cut off after the copy reports it a
   assert.equal(rows[1][17], "承認済み");
   assert.equal(app.sheets["05 経費"].rows.length, 2);
 });
+
+test("a request is held when the expense sheet has its ID with other contents or twice", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const request = app.requests()[0];
+  const copy = (changes) => Object.assign(request.slice(0, EXPENSE_HEADERS.length), changes);
+  const spaced = request[0] + " ";
+  for (const rows of [[copy({ 0: spaced, 9: 9999 })], [copy({ 9: 9999 })], [copy({ 5: "別の品" })], [copy({}), copy({ 0: spaced })]]) {
+    app.sheets["05 経費"].rows.push(...rows);
+    for (const action of ["承認", "却下"]) {
+      assert.match((await app.say(ADMIN, `経費${action} ${request[0]}`)).text, /処理していません[\s\S]*05 経費/);
+    }
+    assert.equal(app.requests()[0][17], "確認待ち");
+    assert.equal(app.expenses().length, rows.length);
+    app.sheets["05 経費"].rows.splice(1);
+  }
+  // The same expense, only with a space after its ID, was copied before: finish it.
+  app.sheets["05 経費"].rows.push(copy({ 0: spaced }));
+  assert.match((await app.say(ADMIN, `経費承認 ${request[0]}`)).text, /承認しました/);
+  assert.equal(app.expenses().length, 1);
+});

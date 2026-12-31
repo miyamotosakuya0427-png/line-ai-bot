@@ -498,7 +498,7 @@ function appendInvoice(ss, data) {
     if (!isActiveAdmin(ss, String(data.adminLineUserId || ""))) return output({ ok: false, error: "Administrator authorization required" });
     const sheet = openSheet(ss, INVOICE_SHEET, INVOICE_HEADERS);
     const rows = sheet.getDataRange().getDisplayValues().slice(1);
-    if (rows.some(old => old[0] === row[0])) return output({ ok: true, saved: true, duplicate: true });
+    if (rows.some(old => old[0].trim() === row[0].trim())) return output({ ok: true, saved: true, duplicate: true });
     if (row[1] && rows.some(old => old[1].trim() === row[1])) return output({ ok: true, saved: false, reason: "duplicateNumber" });
     addRows(sheet, [row.map(asCell)]);
     return output({ ok: true, saved: true });
@@ -515,8 +515,8 @@ function appendInvoice(ss, data) {
  */
 function recordPayment(ss, data) {
   const adminLineUserId = String(data.adminLineUserId || "");
-  const paymentId = String(data.paymentId || "");
-  const invoiceId = String(data.invoiceId || "");
+  const paymentId = String(data.paymentId || "").trim();
+  const invoiceId = String(data.invoiceId || "").trim();
   const amount = data.amountYen;
   if (!paymentId || !invoiceId || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date || "")) ||
       !Number.isSafeInteger(amount) || amount < 1 || !Number.isSafeInteger(data.receivedYen)) {
@@ -714,6 +714,15 @@ function listExpenseRequests(ss, data) {
   })) });
 }
 
+/** 「05 経費」の行が、申請と同じ内容か。登録の後で直されることのある備考などは比べない。 */
+function isSameExpense(ss, saved, request) {
+  const value = (row, name) => row[FINANCIAL_HEADERS[EXPENSE_SHEET_NAME].indexOf(name)];
+  const text = (row, name) => String(value(row, name)).trim();
+  return isoDate(ss, value(saved, "日付")) === isoDate(ss, value(request, "日付")) &&
+    ["現場名", "項目", "支払先"].every(name => text(saved, name) === text(request, name)) &&
+    ["税抜金額", "消費税", "税込金額"].every(name => Object.is(yenAmount(value(saved, name)), yenAmount(value(request, name))));
+}
+
 /** 管理者が申請を承認・却下する。承認時だけ「05 経費」へ1回だけ転記する。 */
 function reviewExpenseRequest(ss, data) {
   const adminLineUserId = String(data.adminLineUserId || "");
@@ -737,8 +746,12 @@ function reviewExpenseRequest(ss, data) {
     const expected = FINANCIAL_HEADERS[EXPENSE_SHEET_NAME];
     const target = ss.getSheetByName(EXPENSE_SHEET_NAME);
     // 承認の転記後に中断した申請を却下すると、経費だけが残ってしまう。転記済みなら承認として完了させる。
-    const copied = Boolean(target) && target.getLastRow() >= 2 &&
-      target.getRange(2, 1, target.getLastRow() - 1, 1).getDisplayValues().flat().includes(recordId);
+    const sameId = target ? target.getDataRange().getValues().slice(1).filter(old => String(old[0]).trim() === recordId.trim()) : [];
+    // 同じIDの行が2件以上あるか、内容が申請と違うときは、何も書かずに確認待ちのままにする。
+    if (sameId.length > 1 || sameId.some(old => !isSameExpense(ss, old, row))) {
+      return output({ ok: true, found: true, changed: false, status: "要確認" });
+    }
+    const copied = sameId.length === 1;
     const approve = data.decision === "approve" || copied;
     const status = approve ? "承認済み" : "却下";
     if (approve && (!target || !headersMatch(target, expected))) return output({ ok: false, error: "Financial sheet is unavailable" });
@@ -748,7 +761,7 @@ function reviewExpenseRequest(ss, data) {
     ]);
     audit("開始");
     // 転記後に中断しても状態は「確認待ち」のまま残り、やり直しても同じIDは二重に転記されない。
-    if (approve) {
+    if (approve && !copied) {
       // 日付データのまま写すと、シートの言語設定によって集計で読めない表示になる。
       const copy = row.slice(0, expected.length);
       const date = expected.indexOf("日付");
