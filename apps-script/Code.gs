@@ -51,6 +51,7 @@ function doPost(e) {
     if (data.action === "appendInvoice") return appendInvoice(ss, data);
     if (data.action === "recordPayment") return recordPayment(ss, data);
     if (data.action === "appendBudget") return appendBudget(ss, data);
+    if (data.action === "saveTaxSettings") return saveTaxSettings(ss, data);
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
     if (data.action === "reviewExpenseRequest") return reviewExpenseRequest(ss, data);
@@ -580,6 +581,24 @@ function appendBudget(ss, data) {
   try {
     if (!isActiveAdmin(ss, String(row[4]))) return output({ ok: false, error: "Administrator authorization required" });
     appendRowOnce(openSheet(ss, BUDGET_SHEET, BUDGET_HEADERS), row);
+    return output({ ok: true, saved: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const TAX_SETTINGS_SHEET = "18 税務設定";
+const TAX_SETTINGS_HEADERS = ["設定ID", "登録日時", "決算日", "消費税", "源泉所得税", "登録者LINEユーザーID"];
+
+/** 税務設定を追記する(管理者のみ)。いちばん下の行を今の設定とし、前の設定は履歴として残す。 */
+function saveTaxSettings(ss, data) {
+  const row = data.row;
+  if (!isFinancialRow(row, TAX_SETTINGS_HEADERS) || !/^\d{2}-\d{2}$/.test(String(row[2]))) return output({ ok: false, error: "Invalid tax settings" });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (!isActiveAdmin(ss, String(row[5]))) return output({ ok: false, error: "Administrator authorization required" });
+    appendRowOnce(openSheet(ss, TAX_SETTINGS_SHEET, TAX_SETTINGS_HEADERS), row);
     return output({ ok: true, saved: true });
   } finally {
     lock.releaseLock();

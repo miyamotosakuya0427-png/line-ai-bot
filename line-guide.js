@@ -26,13 +26,15 @@ const GUIDE = `LINEでできること
 ・予算 … 現場の予算の登録と、使いすぎの確認
 ・経費承認 … 申請の承認・却下
 ・今月の収支 … 人件費を入れた現場別の収支
+・税務 … 税金の期限と、消費税の試算
 ・今日の未提出 … 日報が届いていない人
 ・集計と勤怠は、会社全体が表示されます
 
 「今月」は「先月」「12月」にも変えられます。
 それ以外の文章には、AIが答えます。`;
 
-const CHOICES = ["日報", "日報一覧", "経費", "経費状況", "今月の勤怠", "今月の集計", "売上", "請求", "未入金", "予算", "経費承認", "今月の収支", "今日の未提出"];
+// LINE shows at most 13 buttons and refuses a message with more.
+const CHOICES = ["日報", "日報一覧", "経費", "今月の勤怠", "今月の集計", "売上", "請求", "未入金", "予算", "経費承認", "今月の収支", "税務", "今日の未提出"];
 
 function handles(message, source) {
   return isConfigured() && source?.type === "user" && Boolean(source.userId) && COMMAND.test(message);

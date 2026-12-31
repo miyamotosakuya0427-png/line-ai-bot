@@ -32,9 +32,9 @@ function parseSignedYen(value) {
   const number=Math.round(Number(raw));
   return Number.isSafeInteger(number)?number:null;
 }
-// Months are YYYY-MM. An empty month means the whole period.
+// The limits are months (YYYY-MM) or days (YYYY-MM-DD). An empty one means the whole period.
 function inPeriod(date,month,to=month) {
-  return !month||(date.slice(0,7)>=month&&date.slice(0,7)<=to);
+  return !month||(date.slice(0,month.length)>=month&&date.slice(0,to.length)<=to);
 }
 function indexHeaders(row, expected, sheetName) {
   if (!Array.isArray(row) || JSON.stringify(row.map(v=>String(v).trim()))!==JSON.stringify(expected)) {
