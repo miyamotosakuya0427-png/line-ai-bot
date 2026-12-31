@@ -120,7 +120,7 @@ test("a request is held when the expense sheet has its ID with other contents or
   const request = app.requests()[0];
   const copy = (changes) => Object.assign(request.slice(0, EXPENSE_HEADERS.length), changes);
   const spaced = request[0] + " ";
-  for (const rows of [[copy({ 0: spaced, 9: 9999 })], [copy({ 9: 9999 })], [copy({ 5: "別の品" })], [copy({}), copy({ 0: spaced })]]) {
+  for (const rows of [[copy({ 0: spaced, 9: 9999 })], [copy({ 9: 9999 })], [copy({ 5: "別の品" })], [copy({ 1: "不明" })], [copy({}), copy({ 0: spaced })]]) {
     app.sheets["05 経費"].rows.push(...rows);
     for (const action of ["承認", "却下"]) {
       assert.match((await app.say(ADMIN, `経費${action} ${request[0]}`)).text, /処理していません[\s\S]*05 経費/);
@@ -133,4 +133,49 @@ test("a request is held when the expense sheet has its ID with other contents or
   app.sheets["05 経費"].rows.push(copy({ 0: spaced }));
   assert.match((await app.say(ADMIN, `経費承認 ${request[0]}`)).text, /承認しました/);
   assert.equal(app.expenses().length, 1);
+});
+
+test("unreadable amounts or dates are never taken for the same expense", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  const request = app.requests()[0];
+  const original = [...request];
+  for (const [column, inRequest, inSheet] of [[9, "不明", "未定"], [9, "不明", "不明"], [1, "不明", "未定"], [1, "不明", "不明"], [8, "x", "y"]]) {
+    request.splice(0, request.length, ...original);
+    request[column] = inRequest;
+    app.sheets["05 経費"].rows.push(Object.assign(original.slice(0, EXPENSE_HEADERS.length), { [column]: inSheet }));
+    for (const action of ["承認", "却下"]) {
+      assert.match((await app.say(ADMIN, `経費${action} ${request[0]}`)).text, /処理していません/, `${column} ${inRequest} ${inSheet}`);
+    }
+    assert.equal(request[17], "確認待ち");
+    app.sheets["05 経費"].rows.splice(1);
+  }
+});
+
+test("only one row with the same contents counts as already saved, for every kind of record", async (t) => {
+  const { SALES_HEADERS, INVOICE_HEADERS } = require("./core/financial-sheet-reader");
+  const app = await startFlow(t, bot, {
+    "04 売上": [[...SALES_HEADERS]], "05 経費": [[...EXPENSE_HEADERS]], "09 請求": [[...INVOICE_HEADERS]]
+  });
+  const expense = ["EX-1", "2026-12-30", "", "A邸", "経費", "ガソリン", "", 1000, 100, 1100, "", "", "", "t1"];
+  const kinds = [
+    ["04 売上", { action: "appendFinancialRecord", sheetName: "04 売上" }, ["SA-1", "2026-12-30", "", "A邸", "取引先", "工事", 1000, 100, 1100, "", "", "t1"], 8],
+    ["05 経費", { action: "appendFinancialRecord", sheetName: "05 経費" }, expense, 9],
+    ["15 経費申請", { action: "submitExpenseRequest", lineUserId: STAFF, employeeId: "EMP901", employeeName: "社員B" }, expense, 9],
+    ["09 請求", { action: "appendInvoice", adminLineUserId: ADMIN }, ["IN-1", "N-1", "2026-12-30", "2027-01-31", "", "A邸", "取引先", 1000, 100, 1100, 0, 1100, "未入金", ""], 9],
+    ["17 現場予算", { action: "appendBudget" }, ["BU-1", "t1", "A邸", 1000, ADMIN], 3],
+    ["18 税務設定", { action: "saveTaxSettings" }, ["TX-1", "t1", "03-31", "本則", "年2回", ADMIN], 3]
+  ];
+  for (const [name, request, row, changed] of kinds) {
+    const send = (fields) => app.callScript({ ...request, row: Object.assign([...row], fields) }).saved;
+    const saved = () => app.sheets[name].rows.length - 1;
+    assert.equal(send({}), true, name);
+    assert.equal(send({}), true, name + " is confirmed when sent again");
+    assert.equal(send({ [changed]: typeof row[changed] === "number" ? 9999 : "別" }), false, name + " with other contents");
+    assert.equal(send({ 0: row[0] + " ", [changed]: typeof row[changed] === "number" ? 9999 : "別" }), false, name + " with a space");
+    assert.equal(saved(), 1, name);
+    app.sheets[name].rows.push([...app.sheets[name].rows[1]]);
+    assert.equal(send({}), false, name + " with two rows");
+    assert.equal(saved(), 2, name);
+  }
 });

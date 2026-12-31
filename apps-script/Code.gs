@@ -448,6 +448,40 @@ function appendRowOnce(sheet, row) {
   return true;
 }
 
+// 登録した後で、人やほかの処理が書き足すことのある欄と、送るたびに変わる登録日時。再送の確認では比べない。
+const CHANGING_COLUMNS = ["現場ID", "請求ID", "領収書URL", "備考", "登録日時", "入金済額", "未入金額", "状態"];
+// 読めなければ、同じ内容とは判断しない欄。
+const DATE_COLUMNS = ["日付", "発行日"];
+const TOTAL_COLUMNS = ["税込売上", "税込金額", "請求金額", "予算（税抜）"];
+
+/**
+ * 同じIDの行を調べる。なければ"new"、1行だけで内容も同じなら"same"(再送)、
+ * 内容が違うか、読めないか、2行以上あれば"conflict"。先頭の列をIDとし、前後の空白は区別しない。
+ */
+function findSent(ss, sheet, headers, row) {
+  const rows = sheet.getDataRange().getValues().slice(1).filter(old => String(old[0]).trim() === String(row[0]).trim());
+  if (!rows.length) return "new";
+  return rows.length === 1 && headers.every((name, i) => i === 0 || isSameCell(ss, name, rows[0][i], row[i])) ? "same" : "conflict";
+}
+
+function isSameCell(ss, name, saved, sent) {
+  if (DATE_COLUMNS.includes(name) && !isoDate(ss, saved)) return false;
+  if (TOTAL_COLUMNS.includes(name) && !Number.isFinite(yenAmount(saved))) return false;
+  if (CHANGING_COLUMNS.includes(name)) return true;
+  if (typeof saved === "number" || typeof sent === "number") return yenAmount(saved) === yenAmount(sent);
+  const text = value => isoDate(ss, value) || String(value).trim();
+  return text(saved) === text(sent);
+}
+
+/** 1件だけ追記し、結果を返す。同じ内容の再送は登録済みとし、同じIDで内容が違えば何も書かない。 */
+function saveOnce(ss, sheet, headers, row) {
+  const sent = findSent(ss, sheet, headers, row);
+  if (sent === "conflict") return { ok: true, saved: false, reason: "conflict" };
+  if (sent === "same") return { ok: true, saved: true, duplicate: true };
+  addRows(sheet, [row.map(asCell)]);
+  return { ok: true, saved: true };
+}
+
 function headersMatch(sheet, expected) {
   return JSON.stringify(sheet.getRange(1, 1, 1, expected.length).getDisplayValues()[0]) === JSON.stringify(expected);
 }
@@ -464,7 +498,7 @@ function appendFinancialRecord(ss, data) {
     const sheet = ss.getSheetByName(sheetName);
     if (!sheet) return output({ ok: false, error: "Financial sheet not found" });
     if (!headersMatch(sheet, expected)) return output({ ok: false, error: "Financial sheet headers do not match" });
-    return output(appendRowOnce(sheet, row) ? { ok: true, saved: true } : { ok: true, saved: true, duplicate: true });
+    return output(saveOnce(ss, sheet, expected, row));
   } finally {
     lock.releaseLock();
   }
@@ -498,10 +532,8 @@ function appendInvoice(ss, data) {
     if (!isActiveAdmin(ss, String(data.adminLineUserId || ""))) return output({ ok: false, error: "Administrator authorization required" });
     const sheet = openSheet(ss, INVOICE_SHEET, INVOICE_HEADERS);
     const rows = sheet.getDataRange().getDisplayValues().slice(1);
-    if (rows.some(old => old[0].trim() === row[0].trim())) return output({ ok: true, saved: true, duplicate: true });
-    if (row[1] && rows.some(old => old[1].trim() === row[1])) return output({ ok: true, saved: false, reason: "duplicateNumber" });
-    addRows(sheet, [row.map(asCell)]);
-    return output({ ok: true, saved: true });
+    if (row[1] && rows.some(old => old[0].trim() !== row[0].trim() && old[1].trim() === row[1])) return output({ ok: true, saved: false, reason: "duplicateNumber" });
+    return output(saveOnce(ss, sheet, INVOICE_HEADERS, row));
   } finally {
     lock.releaseLock();
   }
@@ -642,8 +674,7 @@ function appendBudget(ss, data) {
   lock.waitLock(10000);
   try {
     if (!isActiveAdmin(ss, String(row[4]))) return output({ ok: false, error: "Administrator authorization required" });
-    appendRowOnce(openSheet(ss, BUDGET_SHEET, BUDGET_HEADERS), row);
-    return output({ ok: true, saved: true });
+    return output(saveOnce(ss, openSheet(ss, BUDGET_SHEET, BUDGET_HEADERS), BUDGET_HEADERS, row));
   } finally {
     lock.releaseLock();
   }
@@ -660,8 +691,7 @@ function saveTaxSettings(ss, data) {
   lock.waitLock(10000);
   try {
     if (!isActiveAdmin(ss, String(row[5]))) return output({ ok: false, error: "Administrator authorization required" });
-    appendRowOnce(openSheet(ss, TAX_SETTINGS_SHEET, TAX_SETTINGS_HEADERS), row);
-    return output({ ok: true, saved: true });
+    return output(saveOnce(ss, openSheet(ss, TAX_SETTINGS_SHEET, TAX_SETTINGS_HEADERS), TAX_SETTINGS_HEADERS, row));
   } finally {
     lock.releaseLock();
   }
@@ -688,9 +718,12 @@ function submitExpenseRequest(ss, data) {
       sheet.getRange(1, 1, 1, EXPENSE_REQUEST_HEADERS.length).setValues([EXPENSE_REQUEST_HEADERS]);
     }
     if (!headersMatch(sheet, EXPENSE_REQUEST_HEADERS)) return output({ ok: false, error: "Expense request headers do not match" });
-    appendRowOnce(sheet, data.row.concat(
-      [lineUserId, String(data.employeeId || ""), String(data.employeeName || ""), "確認待ち", "", ""]
-    ));
+    const request = data.row.concat([lineUserId, String(data.employeeId || ""), String(data.employeeName || ""), "確認待ち", "", ""]);
+    // 申請した後で承認・却下されていても、同じ内容の再送として扱う。
+    const compared = EXPENSE_REQUEST_HEADERS.slice(0, EXPENSE_REQUEST_HEADERS.indexOf("状態"));
+    const saved = findSent(ss, sheet, compared, request);
+    if (saved === "conflict") return output({ ok: true, saved: false, reason: "conflict" });
+    if (saved === "new") addRows(sheet, [request.map(asCell)]);
     return output({ ok: true, saved: true, pending: true });
   } finally {
     lock.releaseLock();
@@ -712,15 +745,6 @@ function listExpenseRequests(ss, data) {
     recordId: get(row, "経費ID"), date: get(row, "日付"), siteName: get(row, "現場名"), item: get(row, "項目"),
     partner: get(row, "支払先"), gross: get(row, "税込金額"), applicant: get(row, "申請者"), status: get(row, "状態")
   })) });
-}
-
-/** 「05 経費」の行が、申請と同じ内容か。登録の後で直されることのある備考などは比べない。 */
-function isSameExpense(ss, saved, request) {
-  const value = (row, name) => row[FINANCIAL_HEADERS[EXPENSE_SHEET_NAME].indexOf(name)];
-  const text = (row, name) => String(value(row, name)).trim();
-  return isoDate(ss, value(saved, "日付")) === isoDate(ss, value(request, "日付")) &&
-    ["現場名", "項目", "支払先"].every(name => text(saved, name) === text(request, name)) &&
-    ["税抜金額", "消費税", "税込金額"].every(name => Object.is(yenAmount(value(saved, name)), yenAmount(value(request, name))));
 }
 
 /** 管理者が申請を承認・却下する。承認時だけ「05 経費」へ1回だけ転記する。 */
@@ -746,12 +770,10 @@ function reviewExpenseRequest(ss, data) {
     const expected = FINANCIAL_HEADERS[EXPENSE_SHEET_NAME];
     const target = ss.getSheetByName(EXPENSE_SHEET_NAME);
     // 承認の転記後に中断した申請を却下すると、経費だけが残ってしまう。転記済みなら承認として完了させる。
-    const sameId = target ? target.getDataRange().getValues().slice(1).filter(old => String(old[0]).trim() === recordId.trim()) : [];
-    // 同じIDの行が2件以上あるか、内容が申請と違うときは、何も書かずに確認待ちのままにする。
-    if (sameId.length > 1 || sameId.some(old => !isSameExpense(ss, old, row))) {
-      return output({ ok: true, found: true, changed: false, status: "要確認" });
-    }
-    const copied = sameId.length === 1;
+    const sent = target ? findSent(ss, target, expected, row) : "new";
+    // 同じIDの行が2件以上あるか、内容が申請と違うか読めないときは、何も書かずに確認待ちのままにする。
+    if (sent === "conflict") return output({ ok: true, found: true, changed: false, status: "要確認" });
+    const copied = sent === "same";
     const approve = data.decision === "approve" || copied;
     const status = approve ? "承認済み" : "却下";
     if (approve && (!target || !headersMatch(target, expected))) return output({ ok: false, error: "Financial sheet is unavailable" });

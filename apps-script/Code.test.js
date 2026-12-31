@@ -11,7 +11,8 @@ function makeSheet(initialRows) {
   return {
     rows,
     getDataRange() {
-      return { getValues: () => rows.map(row => row.slice()) };
+      // The apostrophe that marks text is not part of the value.
+      return { getValues: () => rows.map(row => row.map(value => typeof value === "string" ? value.replace(/^'/, "") : value)) };
     },
     getLastRow() { return rows.length; },
     getMaxRows() { return 1000; },

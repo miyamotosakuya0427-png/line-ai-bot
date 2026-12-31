@@ -218,6 +218,9 @@ async function saveInvoice(draft, userId) {
     return notConfirmed("請求の登録", status, ["請求を登録", "請求をやめる"]);
   }
   if (drafts.get(key) === draft) drafts.delete(key);
+  if (result.reason === "conflict") {
+    return { text: "請求を登録しませんでした。「09 請求」に、同じ請求IDで内容の違う行か、重複した行があります。シートを確認してください。" };
+  }
   if (!result.saved) return { text: "同じ請求書番号が登録済みのため、登録しませんでした。番号を確認して送り直してください。" };
   return { text: `請求を登録しました。\n${invoiceTitle(draft.entry)}\n支払期限:${draft.entry.dueDate}`, choices: ["未入金"] };
 }
