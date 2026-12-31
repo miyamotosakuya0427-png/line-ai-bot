@@ -3,6 +3,7 @@
 // directly. Other linked employees may only request an expense, which reaches
 // the expense sheet once an administrator approves it.
 const { SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate } = require("./financial-sheet-reader");
+const { readAllRows } = require("./sheet-rows");
 
 const LINK_SHEET = "13 LINE連携";
 const MAX_AMOUNT_YEN = 1_000_000_000;
@@ -72,7 +73,7 @@ function activeLink(rows, lineUserId) {
 
 async function requireLink(lineUserId, callSheets) {
   if (typeof lineUserId !== "string" || !/^U[0-9a-f]{32}$/i.test(lineUserId)) throw fail(400, "Invalid LINE user ID");
-  const { rows } = await callSheets("readRows", { sheetName: LINK_SHEET, startRow: 1, numRows: 100 });
+  const rows = await readAllRows((range) => callSheets("readRows", range), LINK_SHEET);
   const link = activeLink(rows, lineUserId);
   if (!link) throw fail(403, "有効な従業員LINE連携が必要です");
   return link;
