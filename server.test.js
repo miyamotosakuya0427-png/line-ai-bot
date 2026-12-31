@@ -387,3 +387,24 @@ test("a choice can show a short label and send a different text", async (t) => {
   assert.deepEqual(bot.replies[0].choices, ["経費承認 EX-1", "経費却下 EX-1"]);
   assert.deepEqual(bot.asked, []);
 });
+
+test("the guide lists only commands that work without the AI, and needs JARVIS", async (t) => {
+  const bot = await startBot(t, { env: REPORT_ENV, jarvis: () => new Response("", { status: 403 }) });
+  await bot.send(textEvent("U-guide", "使い方"));
+  await bot.waitForReplies(1);
+  const { text, choices } = bot.replies[0];
+  assert.match(text, /LINEでできること/);
+  for (const [index, choice] of choices.entries()) {
+    assert.ok(text.includes("・" + choice), choice);
+    await bot.send(textEvent("U-guide", choice));
+    await bot.waitForReplies(index + 2);
+  }
+  assert.deepEqual(bot.asked, []);
+});
+
+test("asking how to use the bot is an ordinary question when JARVIS is not configured", async (t) => {
+  const bot = await startBot(t);
+  await bot.send(textEvent("U-guide", "使い方"));
+  await bot.waitForReplies(1);
+  assert.deepEqual(bot.asked, ["使い方"]);
+});
