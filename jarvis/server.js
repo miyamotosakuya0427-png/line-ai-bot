@@ -15,6 +15,7 @@ const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialS
 const { readAllRows } = require("./core/sheet-rows");
 const { readMonthlyAttendance, listMissingReports } = require("./core/attendance");
 const { readSiteProfit } = require("./core/site-profit");
+const { listFinance } = require("./core/finance-list");
 const { readMonthlyReview, readMonthlyFile } = require("./core/monthly-review");
 const { saveTaxSettings, readDeadlines, estimateConsumptionTax } = require("./core/tax");
 const { checkConnection } = require("./core/connection-check");
@@ -571,11 +572,12 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,200,await (url.pathname.endsWith("/change")?changeReport:listReports)({input,callSheets}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
-      if (req.method==="POST" && ["/v1/line-bot/check","/v1/line-bot/finance","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary","/v1/line-bot/attendance","/v1/line-bot/missing-reports","/v1/line-bot/site-profit","/v1/line-bot/invoices","/v1/line-bot/invoices/unpaid","/v1/line-bot/payments","/v1/line-bot/budgets","/v1/line-bot/budgets/list","/v1/line-bot/tax/settings","/v1/line-bot/tax/deadlines","/v1/line-bot/tax/consumption"].includes(url.pathname)) {
+      if (req.method==="POST" && ["/v1/line-bot/check","/v1/line-bot/finance","/v1/line-bot/finance/list","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary","/v1/line-bot/attendance","/v1/line-bot/missing-reports","/v1/line-bot/site-profit","/v1/line-bot/invoices","/v1/line-bot/invoices/unpaid","/v1/line-bot/payments","/v1/line-bot/budgets","/v1/line-bot/budgets/list","/v1/line-bot/tax/settings","/v1/line-bot/tax/deadlines","/v1/line-bot/tax/consumption"].includes(url.pathname)) {
         if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const input=await readJson(req);
         if (url.pathname==="/v1/line-bot/finance") return json(res,201,await saveLineFinanceEntry({input,callSheets,now}));
+        if (url.pathname==="/v1/line-bot/finance/list") return json(res,200,await listFinance({input,callSheets}));
         if (url.pathname==="/v1/line-bot/attendance") return json(res,200,await readMonthlyAttendance({input,callSheets}));
         if (url.pathname==="/v1/line-bot/invoices") return json(res,201,await saveInvoice({input,callSheets}));
         if (url.pathname==="/v1/line-bot/invoices/unpaid") return json(res,200,await listUnpaidInvoices({input,callSheets,now}));
