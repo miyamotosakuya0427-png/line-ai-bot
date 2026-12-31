@@ -137,6 +137,20 @@ test("a sales sheet without a tax column can be read, and gets the column only b
   app.runScript("addSalesTaxColumn");
   assert.deepEqual(sheet.rows[0], [...SALES_HEADERS]);
 
+  // A formula would point elsewhere once a column is added.
+  sheet.rows.splice(0, Infinity, ...old.map((row) => [...row]));
+  sheet.formulas["2,8"] = "=G2*1.1";
+  for (const name of ["previewSalesTaxColumn", "addSalesTaxColumn"]) assert.throws(() => app.runScript(name), /数式があるため/);
+  assert.deepEqual(sheet.rows, old);
+  delete sheet.formulas["2,8"];
+
+  // A value that only looks the same as in the copy is noticed.
+  const { getDataRange } = sheet;
+  sheet.getDataRange = () => ({ ...getDataRange(), getValues: () => getDataRange().getValues().map((row) => row.map((value) => value === 1000 ? 1000.4 : value)) });
+  assert.throws(() => app.runScript("addSalesTaxColumn"), /列を足していません/);
+  assert.deepEqual(sheet.rows, old);
+  sheet.getDataRange = getDataRange;
+
   // A copy that is not complete stops it before anything changes.
   sheet.rows.splice(0, Infinity, ...old.map((row) => [...row]));
   const { copyTo } = sheet;

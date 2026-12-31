@@ -303,3 +303,40 @@ test("the JARVIS screen holds back the same invoices as LINE and counts payments
   assert.deepEqual([screen.duplicatePaymentIdCount, screen.orphanPaymentCount, screen.blankPaymentIdCount], [1, 1, 1]);
   assert.match(screen.note, /4件は、合計に入れていません/);
 });
+
+test("a payment sent again with another starting amount, or followed by a doubtful one, is never confirmed", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  const [invoiceId] = app.invoices()[0];
+  const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0 };
+  assert.equal(app.callScript(payment).saved, true);
+  assert.equal(app.payments()[0][9], "登録前の入金済額:0円");
+  const send = (fields) => { const { saved, reason } = app.callScript({ ...payment, ...fields }); return saved ? "saved" : reason; };
+  const invoice = () => app.invoices()[0].slice(10, 13);
+
+  // A formula that counts twice, and a request changed to fit it.
+  app.invoices()[0].splice(10, 3, 200, 1099800, "一部入金");
+  assert.equal(send({ receivedYen: 100 }), "conflict");
+  assert.equal(send({ receivedYen: 200 }), "conflict");
+  assert.equal(send({}), "unrepaired");
+  assert.deepEqual(invoice(), [200, 1099800, "一部入金"], "nothing is rewritten");
+
+  // Later payments must be sound before they are counted.
+  const later = (id, amount) => [id, day(0), invoiceId, "", "", "", amount, "", "", ""];
+  for (const rows of [[later("PA-2", 50), later("PA-2", 50)], [later("", 100)], [later("PA-2", 200), later("PA-3", -100)]]) {
+    app.sheets["10 入金"].rows.push(...rows);
+    assert.equal(send({}), "unrepaired");
+    app.sheets["10 入金"].rows.splice(2);
+  }
+  app.sheets["10 入金"].rows.push(later("PA-2", 100));
+  assert.equal(send({}), "saved");
+  app.invoices()[0].splice(10, 3, 0, 1100000, "未入金");
+  assert.equal(send({}), "unrepaired", "a later payment is not lost by writing the invoice again");
+  assert.deepEqual(invoice(), [0, 1100000, "未入金"]);
+  app.sheets["10 入金"].rows.splice(2);
+
+  // Without the amount kept at the first time there is nothing to compare with.
+  app.payments()[0][9] = "";
+  assert.equal(send({}), "unrepaired");
+  assert.equal(app.payments().length, 1);
+});
