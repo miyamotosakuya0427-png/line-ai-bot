@@ -205,3 +205,19 @@ test("a sheet that cannot be read a second time leaves the totals provisional", 
   const result = await summarizeMonth({ input: { month: "2026-12", lineUserId: ADMIN }, callSheets });
   assert.deepEqual([result.unchecked, result.expenses], [true, total]);
 });
+
+test("one site written in different ways is one site, as in the site profit", async (t) => {
+  const profit = require("../line-site-profit");
+  const withId = expense("2026-12-04", "A邸", 40);
+  withId[2] = "S-1";
+  const { ask } = await start(t, {
+    sales: [sale("2026-12-01", "A邸", 1000), sale("2026-12-02", "B邸", 500)],
+    expenses: [expense("2026-12-02", "Ａ邸", 100), expense("2026-12-03", "A 邸", 20), withId, expense("2026-12-05", "", 3)],
+    extra: { "01 従業員": [["従業員ID", "氏名", "LINE表示名", "職種", "役職", "単価", "電話番号", "入社日", "登録日", "状態", "備考"]] }
+  });
+  const { text } = await ask(ADMIN);
+  assert.match(text, /・A邸\n 売上1,000円 \/ 経費160円\n・B邸\n 売上500円 \/ 経費0円\n・現場名なし\n 売上0円 \/ 経費3円/);
+  assert.doesNotMatch(text, /Ａ邸|A 邸/);
+  const profitText = (await profit.handleCommand("今月の収支", ADMIN, NOW)).text;
+  assert.match(profitText, /A邸[^\n]*\n 差引840円/);
+});
