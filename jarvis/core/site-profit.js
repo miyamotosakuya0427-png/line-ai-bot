@@ -68,6 +68,13 @@ function calculateSiteProfit({ month, to = month, salesRows, expenseRows, report
   for (const name of budgetBySite.keys()) site(name).budgetYen = budgetBySite.get(name);
   for (const { siteName } of budgets) if (siteLabel.isAmbiguous(siteName)) site(siteLabel({ id: "", name: siteName })).ambiguous = true;
 
+  // Only sites already listed: what is left out is not added to any amount.
+  for (const item of held.filter((record) => record.kind === "expense" && inPeriod(record.date, month, to))) {
+    if (!sites.has(item.project)) continue;
+    const entry = site(item.project);
+    entry.heldExpense = { count: (entry.heldExpense?.count || 0) + 1, yen: (entry.heldExpense?.yen || 0) + item.amountYen };
+  }
+
   const list = [...sites.values()].map((item) => ({ ...item, profitYen: item.salesYen - item.expenseYen - item.laborYen }))
     .sort((a, b) => b.salesYen - a.salesYen || a.profitYen - b.profitYen);
   const sum = (key) => list.reduce((total, item) => total + item[key], 0);
