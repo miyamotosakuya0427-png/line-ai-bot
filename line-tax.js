@@ -130,12 +130,17 @@ async function showEstimate(previous, userId) {
   if (!result.settings) return { text: SETUP };
   if (result.settings.consumption === "免税") return { text: "消費税が「免税」の設定のため、試算はありません。変わった場合は「税務設定」から登録し直してください。" };
   if (result.settings.consumption === "簡易") return { text: "簡易課税の試算には、まだ対応していません。" };
-  const { start, end, to, salesTaxYen, expenseTaxYen } = result;
+  // A JARVIS that has not been updated yet sends no review.
+  const { start, end, to, salesTaxYen, expenseTaxYen, review = {} } = result;
   const lowest = salesTaxYen - expenseTaxYen;
   const warnings = [
     ...(result.unreadableCount ? [`・日付か金額を読めず、入っていない行:${result.unreadableCount}件`] : []),
     ...(result.unknownRateCount ? [`・税率が分からない行:${result.unknownRateCount}件`] : []),
     ...(result.duplicateCount ? [`・重複の可能性がある行:${result.duplicateCount}件`] : []),
+    ...(result.duplicateIdCount ? [`・同じIDが2回以上ある行:${result.duplicateIdCount}件`] : []),
+    ...(result.mismatchCount ? [`・税抜と消費税の合計が税込と違う行:${result.mismatchCount}件`] : []),
+    ...(result.taxMissingCount ? [`・消費税が空欄で、税込と税抜の差から計算した行:${result.taxMissingCount}件`] : []),
+    ...(review.salesCount || review.expenseCount ? [`・上の消費税のうち要確認の分:売上${yen(review.salesTaxYen)}、経費${yen(review.expenseTaxYen)}`] : []),
     ...(result.zeroRateSalesCount ? [`・消費税0円の売上:${result.zeroRateSalesCount}件。非課税の売上が多いと、引ける経費の消費税が減ります`] : []),
     ...(result.overFullCreditLimit ? ["・課税売上が5億円を超えているため、経費の消費税を全額は引けない可能性があります"] : [])
   ];

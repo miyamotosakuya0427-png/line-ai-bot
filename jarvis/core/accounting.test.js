@@ -75,3 +75,10 @@ test("words that only contain an account's keyword are not mistaken for it", () 
     assert.equal(accountFor(text), account, text);
   }
 });
+
+test("the journal names the reason next to each entry that needs checking", () => {
+  const lines = buildJournalCsv(build({ sales: [sale("S1", "2026-12-01", 1000, 100), sale("S1", "2026-12-02", 1000, 100, 5000)] })).split("\r\n");
+  assert.match(lines[0], /"要確認"$/);
+  assert.match(lines[1], /"S1",""$/);
+  assert.match(lines[2], /"S1","IDの重複、金額の不一致"$/);
+});
