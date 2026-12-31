@@ -442,7 +442,7 @@ function appendRowOnce(sheet, row) {
   const lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
     const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
-    if (existing.includes(String(row[0]))) return false;
+    if (existing.some(id => id.trim() === String(row[0]).trim())) return false;
   }
   addRows(sheet, [row.map(asCell)]);
   return true;
@@ -542,7 +542,10 @@ function recordPayment(ss, data) {
 
     const allPayments = payments.getDataRange().getDisplayValues().slice(1);
     const paid = allPayments.filter(row => row[2].trim() === invoiceId);
-    const sent = allPayments.filter(row => row[0] === paymentId);
+    // 会計側と同じく、前後の空白だけが違うIDは同じIDとして数える。
+    const idCount = new Map();
+    allPayments.forEach(row => idCount.set(row[0].trim(), (idCount.get(row[0].trim()) || 0) + 1));
+    const sent = allPayments.filter(row => row[0].trim() === paymentId);
     if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date ||
       String(row[7]).trim() !== String(data.method || "").trim())) return refuse("conflict");
     if (sent.length > 1) return refuse("duplicatePayment");
@@ -554,7 +557,7 @@ function recordPayment(ss, data) {
     }
     // この入金より後に追記された入金。IDの重複や読めない金額があれば、何も書かずに止める。
     const later = sent.length ? paid.slice(paid.indexOf(sent[0]) + 1) : [];
-    const isSound = row => row[0].trim() !== "" && allPayments.filter(other => other[0] === row[0]).length === 1 &&
+    const isSound = row => row[0].trim() !== "" && idCount.get(row[0].trim()) === 1 &&
       Number.isSafeInteger(yenAmount(row[6])) && yenAmount(row[6]) > 0;
     if (!later.every(isSound) || (later.length && received === data.receivedYen)) return refuse("unrepaired");
     if (sent.length && received !== data.receivedYen) {
@@ -563,7 +566,7 @@ function recordPayment(ss, data) {
       const left = settledBalance(invoices, index + 1, value => value === expected);
       return left === null ? refuse("unrepaired") : output({ ok: true, saved: true, duplicate: true, outstandingYen: left });
     }
-    const otherTotal = paid.filter(row => row[0] !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
+    const otherTotal = paid.filter(row => row[0].trim() !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
     if (![received, outstanding, otherTotal].every(Number.isFinite)) return refuse("unreadable");
     if (received !== data.receivedYen) return refuse("changed");
     if (otherTotal > received) return refuse("mismatch");
