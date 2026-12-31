@@ -24,7 +24,7 @@ function commandCenterDashboardPage() {
 "use strict";
 let apiToken="",registryToken="",ownerToken="",refreshTimer=null,lastData={},refreshInFlight=false,eventStreamRunning=false,eventStreamAbort=null,lastEventCursor=0;
 const $=id=>document.getElementById(id);
-async function api(path,method="GET",body){const response=await fetch(path,{method,headers:{Authorization:"Bearer "+apiToken,...(path==="/v1/command-center/telemetry"&&registryToken?{"X-Task-Registry-Authorization":"Bearer "+registryToken}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});let data={};try{data=await response.json()}catch{}if(!response.ok)throw Object.assign(new Error(data.error||"HTTP "+response.status),{status:response.status});return data}
+async function api(path,method="GET",body){const response=await fetch(path,{method,headers:{Authorization:"Bearer "+(ownerToken&&path.startsWith("/v1/jobs")?ownerToken:apiToken),...(path==="/v1/command-center/telemetry"&&registryToken?{"X-Task-Registry-Authorization":"Bearer "+registryToken}:{}),...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});let data={};try{data=await response.json()}catch{}if(!response.ok)throw Object.assign(new Error(data.error||"HTTP "+response.status),{status:response.status});return data}
 function esc(value){return String(value??"").slice(0,300)}
 async function startEventStream(){
  if(!apiToken||!registryToken||eventStreamRunning)return;
