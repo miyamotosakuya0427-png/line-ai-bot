@@ -130,6 +130,7 @@ test("the JARVIS screen and LINE show the same totals beyond 100 rows", async (t
   const { analytics } = await get("/v1/company/analytics");
   const text = (await ask(ADMIN)).text;
   const line = (name) => Number(new RegExp(`${name}:(-?[\\d,]+)円`).exec(text)[1].replaceAll(",", ""));
+  assert.deepEqual(financials.byProject.map((site) => site.name), ["A邸"], "LINE entries have no site ID");
   const [december] = financials.byMonth;
   assert.equal(december.name, "2026-12");
   assert.deepEqual([december.revenueYen, december.expenseYen, december.profitYen], [line("売上"), line("経費"), line("差額")]);

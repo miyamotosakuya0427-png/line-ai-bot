@@ -656,7 +656,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
               readSheet(SALES_SHEET),
               readSheet(EXPENSE_SHEET)
             ]);
-            const financials=readFinancialSheets({salesRows:sales.rows,expenseRows:expenses.rows});
+            const financials=readFinancialSheets({salesRows:sales.rows,expenseRows:expenses.rows,includeSiteNames:true});
             const receivables=await readReceivables(listed.sheets);
             if (receivables.summary) financials.receivables=receivables.summary;
             else financials.receivablesStatus=receivables.status;

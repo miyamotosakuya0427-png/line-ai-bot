@@ -56,3 +56,19 @@ test("fails closed on duplicate invoice ids and invalid due dates",()=>{
  const payments=PAYMENT_HEADERS;
  assert.throws(()=>readReceivablesSheets({asOfDate:"2026-11-16",invoiceRows:[INVOICE_HEADERS,invoice],paymentRows:[payments]}),/不正データ/);
 });
+
+test("rows without a site ID are grouped by site name, and join a known site ID",()=>{
+ const sale=(id,name,net)=>["S","2026/11/01",id,name,"","",net,"0",net,"","",""];
+ const cost=(id,name,net)=>["E","2026/11/01",id,name,"","","",net,"0",net,"","","",""];
+ const input={
+  salesRows:[SALES_HEADERS,sale("P1","A邸","1000"),sale("","Ａ 邸","200"),sale("","B邸","300"),sale("P2","C邸","1"),sale("P3","C邸","2"),sale("","C邸","50")],
+  expenseRows:[EXPENSE_HEADERS,cost("","A邸","40"),cost("","B邸","30"),cost("","","5")]
+ };
+ const summary=result=>Object.fromEntries(result.byProject.map(x=>[x.name,[x.revenueYen,x.expenseYen]]));
+ const shown=readFinancialSheets({...input,includeSiteNames:true});
+ assert.deepEqual(summary(shown),{"A邸（P1）":[1200,40],"B邸":[300,30],"C邸":[50,0],"現場の記載なし":[0,5],"C邸（P3）":[2,0],"C邸（P2）":[1,0]});
+ assert.equal(shown.projectCount,6);
+ const forAi=readFinancialSheets(input);
+ assert.deepEqual(summary(forAi),{P1:[1200,40],"現場ID未設定-1":[300,30],"現場ID未設定-2":[50,0],"現場の記載なし":[0,5],P3:[2,0],P2:[1,0]});
+ assert.doesNotMatch(JSON.stringify(forAi),/邸/);
+});

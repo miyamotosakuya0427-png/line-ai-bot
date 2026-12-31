@@ -41,11 +41,36 @@ function indexHeaders(row, expected, sheetName) {
   return new Map(expected.map((name,index)=>[name,index]));
 }
 function cell(row, map, key) { return row[map.get(key)]??""; }
-function readFinancialSheets({salesRows,expenseRows}) {
+// Rows entered in LINE have a site name but no site ID. They join the site whose ID
+// other rows give for the same name; a name with no ID, or with several, is its own site.
+// Labels leave out site names unless asked, because the totals are also sent to the AI.
+function createSiteLabeler(rows,includeSiteNames) {
+  const plain=name=>name.normalize("NFKC").replace(/\s/g,"").toLowerCase();
+  const idsByName=new Map(), nameById=new Map(), unnamed=new Map();
+  for (const {id,name} of rows) {
+    if (!id||!plain(name)) continue;
+    if (!idsByName.has(plain(name))) idsByName.set(plain(name),new Set());
+    idsByName.get(plain(name)).add(id);
+    if (!nameById.has(id)) nameById.set(id,name);
+  }
+  return ({id,name})=>{
+    const ids=idsByName.get(plain(name));
+    const siteId=id||(ids?.size===1?[...ids][0]:"");
+    if (siteId) return includeSiteNames&&nameById.has(siteId)?nameById.get(siteId).slice(0,60)+"（"+siteId+"）":siteId;
+    if (!plain(name)) return "現場の記載なし";
+    if (!unnamed.has(plain(name))) unnamed.set(plain(name),includeSiteNames?name.slice(0,60):"現場ID未設定-"+(unnamed.size+1));
+    return unnamed.get(plain(name));
+  };
+}
+function readFinancialSheets({salesRows,expenseRows,includeSiteNames=false}) {
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
   const records=[];
+  const siteOf=(row,map)=>({id:String(cell(row,map,"現場ID")).trim(),name:String(cell(row,map,"現場名")).trim()});
+  const siteLabel=createSiteLabeler([
+    ...salesRows.slice(1).map(row=>siteOf(row,salesMap)),...expenseRows.slice(1).map(row=>siteOf(row,expenseMap))
+  ],includeSiteNames);
   // One unreadable row must not hide the whole total, so it is counted instead.
   const readKind=(rows,map,{kind,net,gross,category})=>{
     const filled=rows.slice(1).filter(row=>row.some(value=>String(value??"").trim()));
@@ -54,7 +79,7 @@ function readFinancialSheets({salesRows,expenseRows}) {
       const date=parseDate(cell(row,map,"日付"));
       const amountYen=parseSignedYen(cell(row,map,net));
       if (!date||amountYen===null||parseSignedYen(cell(row,map,gross))===null) continue;
-      records.push({kind,date,project:String(cell(row,map,"現場ID")).trim()||"現場ID未設定",category:category(row),amountYen});
+      records.push({kind,date,project:siteLabel(siteOf(row,map)),category:category(row),amountYen});
       count++;
     }
     return {count,skipped:filled.length-count};
