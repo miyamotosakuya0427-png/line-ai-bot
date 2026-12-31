@@ -323,9 +323,9 @@ test("a payment sent again with another starting amount, or followed by a doubtf
 
   // Later payments must be sound before they are counted.
   const later = (id, amount) => [id, day(0), invoiceId, "", "", "", amount, "", "", ""];
-  for (const rows of [[later("PA-2", 50), later("PA-2", 50)], [later("", 100)], [later("PA-2", 200), later("PA-3", -100)]]) {
+  for (const rows of [[later("PA-2", 50), later("PA-2", 50)], [later("PA-2", 50), later("PA-2 ", 50)], [later("PA-1 ", 100)], [later("", 100)], [later(" ", 100)], [later("PA-2", 200), later("PA-3", -100)]]) {
     app.sheets["10 入金"].rows.push(...rows);
-    assert.equal(send({}), "unrepaired");
+    assert.equal(send({}), rows[0][0] === "PA-1 " ? "duplicatePayment" : "unrepaired");
     app.sheets["10 入金"].rows.splice(2);
   }
   app.sheets["10 入金"].rows.push(later("PA-2", 100));
@@ -334,6 +334,11 @@ test("a payment sent again with another starting amount, or followed by a doubtf
   assert.equal(send({}), "unrepaired", "a later payment is not lost by writing the invoice again");
   assert.deepEqual(invoice(), [0, 1100000, "未入金"]);
   app.sheets["10 入金"].rows.splice(2);
+
+  // A space after the ID does not make it another payment, also when the invoice is written again.
+  app.payments()[0][0] = "PA-1 ";
+  assert.equal(send({}), "saved");
+  assert.deepEqual([app.payments().length, ...invoice()], [1, 100, 1099900, "一部入金"]);
 
   // Without the amount kept at the first time there is nothing to compare with.
   app.payments()[0][9] = "";
