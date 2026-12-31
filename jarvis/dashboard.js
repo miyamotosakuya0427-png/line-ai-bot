@@ -55,7 +55,7 @@ function renderAttendance(box,attendance){
  addLine(box,"h3","勤怠");
  if(!attendance){addLine(box,"p","シートを読めないため、勤怠を集計できません。","status");return}
  if(!attendance.people.length)addLine(box,"p","日報はありません。","muted");
- for(const person of attendance.people)addCard(box,person.name+"　"+person.dayCount+"日",["作業時間 "+workTime(person.minutes)+(person.overlappingDays?"（"+person.overlappingDays+"日は同じ時間帯の日報が重なり、二重に数えています）":"")]);
+ for(const person of attendance.people)addCard(box,person.name+"　"+person.dayCount+"日",["作業時間 "+workTime(person.minutes)+"　残業 "+workTime(person.overtimeMinutes)+"　"+person.manDays+"人工"+(person.overlappingDays?"（"+person.overlappingDays+"日は同じ時間帯の日報が重なり、二重に数えています）":"")]);
  if(attendance.sites.length)addCard(box,"現場別の延べ人数（日報に書かれた人数）",attendance.sites.map(site=>site.name+" "+site.workers+"人"+(site.overlaps?"（重複の可能性あり）":"")));
  if(attendance.skipped)addLine(box,"p","⚠ 日付や時刻などを読めず、入っていない日報："+attendance.skipped+"件","status");
  addLine(box,"p","日報からの集計です。給与計算の確定した数字ではありません。","muted");

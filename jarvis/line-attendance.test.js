@@ -29,7 +29,7 @@ test("an administrator sees everyone's days and hours for the month", async (t) 
   ]);
   const text = await ask(ADMIN, "今月の勤怠");
   assert.match(text, /^2026年12月の勤怠\n/);
-  assert.match(text, /・社員B 2日 14時間30分\n・社員C 1日 8時間\n/);
+  assert.match(text, /・社員B 2日 14時間30分\(残業(0時間)?30分\) 1\.83人工\n・社員C 1日 8時間 1人工\n/);
   assert.match(text, /・A邸 5人\(重複の可能性あり\)\n・B邸 1人/);
   assert.match(text, /集計に入っていない日報:1件/);
   assert.match(text, /給与計算の確定した数字ではありません/);
@@ -42,7 +42,7 @@ test("staff see only their own days, and reports for the same hours are pointed 
     report("2026-12-01", "EMP901", "16:00", "18:00", { rest: 0 }), report("2026-12-05", "EMP902", "08:00", "17:00")
   ]);
   const text = await ask(STAFF, "勤怠");
-  assert.match(text, /あなたの勤怠\n\n出勤:2日\n作業時間:18時間[^\n]*\n\n1日 10時間 ※\n2日 8時間\n\n※同じ時間帯/);
+  assert.match(text, /あなたの勤怠\n\n出勤:2日\n作業時間:18時間[^\n]*\n残業:2時間\n人工:2\.31\n\n1日 10時間 ※\n2日 8時間\n\n※同じ時間帯/);
   assert.doesNotMatch(text, /社員|邸|5日/);
   assert.doesNotMatch(await ask(OTHER, "勤怠"), /※/);
   assert.match(await ask(OTHER, "1月の勤怠"), /2026年1月[\s\S]*日報はありません/);
@@ -71,4 +71,15 @@ test("only exact commands are taken, so reports and questions still work", () =>
   assert.equal(bot.handles("勤怠", { type: "group", userId: ADMIN }), false);
   delete process.env.JARVIS_BASE_URL;
   delete process.env.JARVIS_LINE_BOT_TOKEN;
+});
+
+test("figures that an older JARVIS server does not send yet are left out", async (t) => {
+  const { ask } = await start(t, []);
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const reply = (result) => { globalThis.fetch = async () => Response.json({ ok: true, month: "2026-12", skipped: 0, ...result }); };
+  reply({ scope: "company", sites: [], people: [{ name: "社員B", dayCount: 1, minutes: 540, overlappingDays: 0 }] });
+  assert.match(await ask(ADMIN, "勤怠"), /・社員B 1日 9時間\n/);
+  reply({ scope: "own", person: { minutes: 540, days: [{ date: "2026-12-01", minutes: 540, overlapping: false }] } });
+  assert.match(await ask(STAFF, "勤怠"), /作業時間:9時間\(休憩を除く\)\n\n1日 9時間/);
 });

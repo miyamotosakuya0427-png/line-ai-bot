@@ -158,8 +158,8 @@ function buildReportCsv({ month, to = month, months = [], profit, attendance, ac
       ...(profit.possibleDoubleYen ? [["人件費と二重の可能性がある経費(外注費・給与など)", profit.possibleDoubleYen]] : [])
     ] : missing),
     ...section("勤怠", attendance ? [
-      ["氏名", "出勤日数", "作業時間(分)", "日報が重なる日数"],
-      ...attendance.people.map((person) => [person.name, person.dayCount, person.minutes, person.overlappingDays]),
+      ["氏名", "出勤日数", "作業時間(分)", "日報が重なる日数", "残業(分)", "人工"],
+      ...attendance.people.map((person) => [person.name, person.dayCount, person.minutes, person.overlappingDays, person.overtimeMinutes, person.manDays]),
       ["給与計算の確定した数字ではありません"]
     ] : missing),
     ...section("消費税の内訳", summary ? [

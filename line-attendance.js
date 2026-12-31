@@ -27,13 +27,15 @@ function selectDate([, day, month, date], now) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(5, 10) === rest ? `${year}-${rest}` : null;
 }
 
-const NOTE = "日報からの集計です。給与計算の確定した数字ではありません。";
+const NOTE = "日報からの集計です。残業は1日8時間を超えた分、人工は残業を1.25倍にして8時間で割った目安です。給与計算の確定した数字ではありません。";
 
 function describeOwn({ person }) {
   if (!person) return ["日報はありません。"];
   return [
     `出勤:${person.days.length}日`,
     `作業時間:${hours(person.minutes)}(休憩を除く)`,
+    // The bot can be deployed before JARVIS, which then does not send these yet.
+    ...(person.manDays === undefined ? [] : [`残業:${hours(person.overtimeMinutes)}`, `人工:${person.manDays}`]),
     "",
     ...person.days.map((day) => `${Number(day.date.slice(8))}日 ${hours(day.minutes)}${day.overlapping ? " ※" : ""}`),
     ...(person.days.some((day) => day.overlapping) ? ["", "※同じ時間帯の日報が重なり、二重に数えています。「日報一覧」で確認してください。"] : [])
@@ -45,7 +47,7 @@ function describeCompany({ people, sites }) {
   const shown = people.slice(0, MAX_PEOPLE);
   const topSites = sites.slice(0, 5);
   return [
-    ...shown.map((person) => `・${person.name} ${person.dayCount}日 ${hours(person.minutes)}${person.overlappingDays ? ` ※${person.overlappingDays}日` : ""}`),
+    ...shown.map((person) => `・${person.name} ${person.dayCount}日 ${hours(person.minutes)}${person.overtimeMinutes ? `(残業${hours(person.overtimeMinutes)})` : ""}${person.manDays === undefined ? "" : ` ${person.manDays}人工`}${person.overlappingDays ? ` ※${person.overlappingDays}日` : ""}`),
     ...(people.length > shown.length ? [`ほか${people.length - shown.length}人`] : []),
     ...(people.some((person) => person.overlappingDays) ? ["※同じ時間帯の日報が重なり、二重に数えている日数"] : []),
     "", "現場別の延べ人数(日報に書かれた人数)",
