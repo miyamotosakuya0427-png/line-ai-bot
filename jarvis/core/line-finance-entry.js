@@ -127,4 +127,4 @@ async function summarizeMonth({ input, callSheets }) {
   return { ok: true, scope: link.isAdmin ? "company" : "own", month: input.month, ...summary };
 }
 
-module.exports = { listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };
+module.exports = { requireLink, listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };

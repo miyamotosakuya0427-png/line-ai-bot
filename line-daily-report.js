@@ -3,15 +3,16 @@
 // Turns a LINE chat message into a daily report in the company spreadsheet.
 // The AI only fills in the form; nothing is saved until the sender confirms it,
 // and JARVIS checks that the sender is a linked employee. Senders can also
-// correct or cancel their own reports; the old contents are kept in a history sheet.
+// correct or cancel their own reports, and administrators everyone's; the old contents are kept in a history sheet.
 const crypto = require("node:crypto");
 const { callJarvis, isConfigured } = require("./jarvis-client");
 
 const SAVE = "日報を登録";
 const CANCEL = "日報をやめる";
 const CONFIRM = { correct: "日報の訂正を確定", cancel: "日報の取消を確定" };
-const LIST = /^日報の?(一覧|訂正|修正|取消|取り消し)$/;
-const SELECT = /^日報(訂正|取消) (DR-[0-9a-f-]{36})$/;
+const LIST = /^日報の?(?:(?:訂正|修正|取消|取り消し)|一覧[\s::、]*([\s\S]*))$/;
+const PAGE_SIZE = 5;
+const SELECT = /^日報(訂正|取消) (DR-[\w-]{1,60})$/;
 const CORRECTION = /^日報の?(訂正|修正)[\s::、]+/;
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 const MAX_DRAFTS = 1000;
@@ -77,7 +78,8 @@ function remember(userId, draft, now = Date.now()) {
 // Returns null when the message is a report or a correction that needs the AI.
 async function handleCommand(message, userId) {
   if (/^日報(の?(使い方|書き方|ヘルプ))?$/.test(message)) return { text: HELP };
-  if (LIST.test(message)) return listReports(userId);
+  const list = LIST.exec(message);
+  if (list) return listReports(list[1] || "", userId);
   const selected = SELECT.exec(message);
   if (selected) return selectReport(selected[1] === "訂正" ? "correct" : "cancel", selected[2], userId);
 
@@ -120,39 +122,97 @@ async function save(draft, userId) {
 }
 
 // Returns { reports } or, when they cannot be read, { problem } to show the sender.
-async function fetchReports(userId) {
-  const { status, result } = await callJarvis("/v1/line-bot/daily-reports", { lineUserId: userId });
+async function fetchReports(userId, search) {
+  const { status, result } = await callJarvis("/v1/line-bot/daily-reports", { ...search, lineUserId: userId });
   if (status === 403) return { problem: { text: "LINE連携が承認された従業員だけが確認できます。" } };
   if (!Array.isArray(result?.reports)) return { problem: { text: "日報を確認できませんでした。少し待ってから送り直してください。" } };
-  return { reports: result.reports };
+  return result;
 }
 
-async function listReports(userId) {
-  const { reports, problem } = await fetchReports(userId);
+// Reads "12月20日 山田 2ページ" and the like. Words that are not a date or a page
+// search names and sites. Returns null for a date that does not exist.
+function parseSearch(text, now = Date.now()) {
+  const japanDate = (offsetDays = 0) => new Date(now + (9 + 24 * offsetDays) * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const today = japanDate();
+  const month = (value) => ({ from: value + "-01", to: value + "-31" });
+  const search = {};
+  const words = [];
+  let page = 1;
+  for (const word of text.normalize("NFKC").split(/[\s、]+/).filter(Boolean)) {
+    const pageMatch = /^(\d{1,4})ページ$/.exec(word);
+    const date = /^(?:(\d{4})[年/-])?(\d{1,2})(?:月|[/-](?=\d))(?:(\d{1,2})日?)?$/.exec(word);
+    if (pageMatch) {
+      page = Math.max(1, Number(pageMatch[1]));
+    } else if (word === "今日" || word === "昨日") {
+      search.from = search.to = japanDate(word === "今日" ? 0 : -1);
+    } else if (word === "今月") {
+      Object.assign(search, month(today.slice(0, 7)));
+    } else if (word === "先月") {
+      const [y, m] = today.split("-").map(Number);
+      Object.assign(search, month(new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)));
+    } else if (date) {
+      const two = (value) => value.padStart(2, "0");
+      const rest = two(date[2]) + (date[3] ? "-" + two(date[3]) : "");
+      // Without a year, the latest one that is not in the future.
+      const year = date[1] || String(Number(today.slice(0, 4)) - (rest > today.slice(5, 5 + rest.length) ? 1 : 0));
+      const value = year + "-" + rest;
+      const parsed = new Date((date[3] ? value : value + "-01") + "T00:00:00Z");
+      if (Number.isNaN(parsed.getTime()) || !parsed.toISOString().startsWith(value)) return null;
+      Object.assign(search, date[3] ? { from: value, to: value } : month(value));
+    } else {
+      words.push(word.replace(/(さん|の)$/, ""));
+    }
+  }
+  if (words.length) search.keyword = words.join("").slice(0, 100);
+  return { page, search };
+}
+
+async function listReports(text, userId) {
+  const parsed = parseSearch(text);
+  if (!parsed) return { text: "日付を確認してください。例)日報一覧 12月20日" };
+  const { page, search } = parsed;
+  const { reports, total, scope, problem } = await fetchReports(userId, { ...search, offset: (page - 1) * PAGE_SIZE });
   if (problem) return problem;
-  if (!reports.length) return { text: "登録済みの日報はありません。" };
-  const lines = reports.map((report, index) =>
-    `${index + 1}. ${report.workDate} ${report.siteName}\n${report.startTime}〜${report.endTime} ${shorten(report.workDetails, 60)}`);
+  if (!reports.length) {
+    return { text: search.from || search.keyword || page > 1 ? "条件に合う日報はありません。" : "登録済みの日報はありません。" };
+  }
+  const isAll = scope === "all";
+  const lines = reports.map((report, index) => [
+    `${index + 1}. ${report.workDate || "日付不明"} ${report.siteName}`,
+    ...(isAll ? [`記入者:${report.employeeName}`] : []),
+    `${report.startTime}〜${report.endTime} ${shorten(report.workDetails, 60)}`
+  ].join("\n"));
+  const conditions = text.normalize("NFKC").replace(/\d+ページ/g, "").trim();
+  const pageButton = (label, target) =>
+    ({ label, text: shorten(["日報一覧", conditions, `${target}ページ`].filter(Boolean).join(" "), 250) });
   return {
-    text: `あなたの日報(新しい順に${reports.length}件まで)\n\n${lines.join("\n\n")}\n\n訂正・取消する日報を選んでください。`,
+    text: `${isAll ? "全員の日報" : "あなたの日報"}:${total}件(${page}ページ目)\n\n${lines.join("\n\n")}\n\n` +
+      `訂正・取消する日報を選んでください。\n「日報一覧 12月20日」「日報一覧 先月 ${isAll ? "山田" : "○○邸"}」のように探せます。`,
     // Each button names its report, so an old button cannot change another one.
-    choices: reports.flatMap(({ reportId }, index) => ["訂正", "取消"].map((action) => ({
-      label: `${index + 1}を${action}`, text: `日報${action} ${reportId}`
-    })))
+    choices: [
+      ...reports.flatMap(({ reportId, selectable }, index) => selectable ? ["訂正", "取消"].map((action) => ({
+        label: `${index + 1}を${action}`, text: `日報${action} ${reportId}`
+      })) : []),
+      ...(page * PAGE_SIZE < total ? [pageButton("次の5件", page + 1)] : []),
+      ...(page > 1 ? [pageButton("前の5件", page - 1)] : [])
+    ]
   };
 }
 
 async function selectReport(operation, reportId, userId) {
-  const { reports, problem } = await fetchReports(userId);
+  const { reports, scope, problem } = await fetchReports(userId, { reportId });
   if (problem) return problem;
-  const current = reports.find((report) => report.reportId === reportId);
-  if (!current) return { text: "この日報は選べません。取消済みか、最近の5件より前の日報です。" };
-  const details = reportLines(current).join("\n");
+  if (!reports.length) return { text: "この日報は選べません。取消済みか、ほかの人の日報です。" };
+  if (reports.length > 1) return { text: "同じIDの日報が複数あるため、LINEでは変更できません。スプレッドシートで直してください。" };
+  const [current] = reports;
+  const { version } = current;
+  const author = scope === "all" ? `記入者:${current.employeeName}\n` : "";
+  const details = author + reportLines(current).join("\n");
   if (operation === "cancel") {
-    remember(userId, { operation, reportId, changeId: "DC-" + crypto.randomUUID() });
+    remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() });
     return { text: `この日報を取り消しますか?\n\n${details}`, choices: [CONFIRM.cancel, CANCEL] };
   }
-  remember(userId, { operation, reportId, current });
+  remember(userId, { operation, reportId, version, author, current });
   return {
     text: `この日報を訂正します。\n\n${details}\n\n「日報訂正」に続けて、直す所だけを送ってください。\n例)日報訂正 終了を18時、人数を4人に`,
     choices: [CANCEL]
@@ -160,9 +220,9 @@ async function selectReport(operation, reportId, userId) {
 }
 
 async function saveChange(draft, userId) {
-  const { operation, reportId, changeId, report } = draft;
+  const { operation, reportId, version, changeId, report } = draft;
   const { status, result } = await callJarvis("/v1/line-bot/daily-reports/change",
-    { lineUserId: userId, operation, reportId, changeId, report });
+    { lineUserId: userId, operation, reportId, version, changeId, report });
   if (status === 403) return { text: "変更できませんでした。LINEと従業員の連携が必要です。管理者に確認してください。" };
   if (!result) {
     // The change ID stays the same, so trying again cannot apply it twice.
@@ -174,7 +234,7 @@ async function saveChange(draft, userId) {
   if (drafts.get(userId) === draft) drafts.delete(userId);
   if (!result.found) return { text: "日報が見つかりません。「日報一覧」で確認してください。" };
   if (result.cancelled) return { text: operation === "cancel" ? "日報を取り消しました。" : "この日報は取消済みのため、訂正できません。" };
-  if (!result.changed) return { text: "この日報には新しい変更が入っています。「日報一覧」で確認してください。" };
+  if (!result.changed) return { text: "確認している間に日報の内容が変わったため、反映しませんでした。「日報一覧」から選び直してください。" };
   return { text: `日報を訂正しました。\n${report.workDate} ${report.siteName}` };
 }
 
@@ -271,7 +331,7 @@ async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
 
 // The AI returns only the fields to change, so it cannot alter the others.
 async function createCorrection(request, userId, draft, requestOpenAI, now) {
-  const { operation, reportId, current } = draft;
+  const { operation, reportId, version, author, current } = draft;
   const base = draft.report || current;
   const values = Object.fromEntries(Object.keys(LABELS).map((key) => [key, base[key]]));
   const answer = await requestOpenAI({
@@ -294,12 +354,12 @@ async function createCorrection(request, userId, draft, requestOpenAI, now) {
   const changed = Object.keys(LABELS).filter((key) => report[key] !== current[key])
     .map((key) => `${LABELS[key]}:${show(current[key])} → ${show(report[key])}`);
   if (!changed.length) {
-    remember(userId, { operation, reportId, current }, now);
+    remember(userId, { operation, reportId, version, author, current }, now);
     return { text: "変わる所がありませんでした。直す所を「日報訂正」に続けて送ってください。", choices: [CANCEL] };
   }
-  remember(userId, { operation, reportId, current, report, changeId: "DC-" + crypto.randomUUID() }, now);
+  remember(userId, { operation, reportId, version, author, current, report, changeId: "DC-" + crypto.randomUUID() }, now);
   return {
-    text: [`${current.workDate} ${current.siteName} の日報を訂正しますか?`, "", ...changed, "",
+    text: [`${current.workDate} ${current.siteName} の日報を訂正しますか?`, author, ...changed, "",
       "さらに直す場合は、「日報訂正」に続けて送ってください。"].join("\n"),
     choices: [CONFIRM.correct, CANCEL]
   };
