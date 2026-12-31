@@ -42,7 +42,7 @@ test("the owner sees one month's profit and attendance together", async (t) => {
   const { status, body } = await get("2026-12");
   assert.equal(status, 200);
   assert.deepEqual(body.profit.total, { salesYen: 100000, expenseYen: 10000, laborYen: 21234, profitYen: 68766 });
-  assert.deepEqual(body.attendance.people, [{ name: "社員B", minutes: 480, dayCount: 1, overlappingDays: 0 }]);
+  assert.deepEqual(body.attendance.people, [{ name: "社員B", minutes: 480, overtimeMinutes: 0, manDays: 1, dayCount: 1, overlappingDays: 0 }]);
   assert.equal(calls.filter((call) => call.sheetName === "03 日報").length, 1, "the reports are read once");
   assert.ok(calls.every((call) => ["readRows", "listSheets"].includes(call.action)), "nothing is written");
 });

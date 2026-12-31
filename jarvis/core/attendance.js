@@ -24,6 +24,15 @@ function workingTime(report) {
   return { start, finish, minutes: Math.max(0, finish - start - report.breakMinutes) };
 }
 
+// The same rule as the company's earlier sheet: over 8 hours in a day is overtime and
+// counts 1.25 times in the man-days. For reference only, not for calculating wages.
+const NORMAL_MINUTES = 480;
+const OVERTIME_RATE = 1.25;
+function manDays(minutes) {
+  const overtime = Math.max(0, minutes - NORMAL_MINUTES);
+  return Math.round((minutes - overtime + overtime * OVERTIME_RATE) / NORMAL_MINUTES * 100) / 100;
+}
+
 function summarizeAttendance(reports) {
   const people = new Map();
   const sites = new Map();
@@ -54,7 +63,12 @@ function summarizeAttendance(reports) {
           overlapping: sorted.some((time, i) => sorted.slice(0, i).some((earlier) => earlier.finish > time.start))
         };
       });
-      return { name, days: list, minutes: list.reduce((sum, day) => sum + day.minutes, 0) };
+      return {
+        name, days: list, minutes: list.reduce((sum, day) => sum + day.minutes, 0),
+        overtimeMinutes: list.reduce((sum, day) => sum + Math.max(0, day.minutes - NORMAL_MINUTES), 0),
+        // Added in hundredths, so that the total has no rounding noise.
+        manDays: list.reduce((sum, day) => sum + Math.round(manDays(day.minutes) * 100), 0) / 100
+      };
     }).sort((a, b) => a.name.localeCompare(b.name, "ja")),
     sites: [...sites.values()].map(({ name, workers, overlaps }) => ({ name, workers, overlaps }))
       .sort((a, b) => b.workers - a.workers)
@@ -67,8 +81,8 @@ function summarizeCompanyAttendance(month, rows, to = month) {
     sites,
     // A row without a readable date could belong to any month.
     skipped: skipped + countUnreadableReports(rows),
-    people: people.map(({ name, days, minutes }) => ({
-      name, minutes, dayCount: days.length, overlappingDays: days.filter((day) => day.overlapping).length
+    people: people.map(({ name, days, minutes, overtimeMinutes, manDays }) => ({
+      name, minutes, overtimeMinutes, manDays, dayCount: days.length, overlappingDays: days.filter((day) => day.overlapping).length
     }))
   };
 }
