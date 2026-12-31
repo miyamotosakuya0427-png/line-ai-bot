@@ -26,7 +26,7 @@ const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
 const { SUBSIDY_SOURCES, PRIORITY_TOPICS, REPORT_FIELDS } = require("./core/subsidy-monitor");
 const { getVideoWorkflow } = require("./core/video-workflow");
 const { createDepartmentHandlers } = require("./core/department-agent-handlers");
-const { createDepartmentContextLoader } = require("./core/department-context-loader");
+const { createDepartmentContextLoader, SUPPORTED_CONTEXT_DEPARTMENTS } = require("./core/department-context-loader");
 const { startDailyContentPlanner } = require("./core/video-scheduler");
 const { startDailySubsidyMonitor } = require("./core/subsidy-scheduler");
 const { createVideoBatchStore } = require("./core/video-batch-store");
@@ -52,6 +52,9 @@ function json(res, status, payload, extraHeaders = {}) {
   res.writeHead(status, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...extraHeaders});
   res.end(JSON.stringify(payload));
 }
+// Answers of these jobs are made from employee, daily report or financial data.
+const holdsCompanyData=job=>job.type==="assistant.company_question"||Boolean(job.payload?.companyContext)||
+  (job.type.startsWith("department.")&&SUPPORTED_CONTEXT_DEPARTMENTS.has(job.type.slice("department.".length)));
 function isAuthorized(req, token = TOKEN) {
   if (!token || Buffer.byteLength(token,"utf8") < 32) return false;
   const match = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(req.headers.authorization || "");
@@ -645,7 +648,16 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         (req.method==="GET" && url.pathname==="/v1/content/approvals") ||
         (req.method==="POST" && url.pathname.startsWith("/v1/content/videos/") && (url.pathname.endsWith("/review") || url.pathname.endsWith("/action-approval")));
       const ownerSheetRoute=url.pathname==="/v1/sheets/read" || url.pathname==="/v1/sheets/append";
-      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !ownerSheetRoute && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      const isOwner=isAuthorized(req,ownerToken);
+      const departmentRoute=/^\/v1\/departments\/([a-z]+)\/tasks$/.exec(url.pathname);
+      // Company data needs the owner token, wherever it is read or asked about.
+      const ownerDataRoute=ownerSheetRoute || url.pathname.startsWith("/v1/company/") || Boolean(departmentRoute&&SUPPORTED_CONTEXT_DEPARTMENTS.has(departmentRoute[1]));
+      if (ownerDataRoute && !isOwner) {
+        if (isAuthorized(req,token)) return json(res,403,{ok:false,error:"Owner authentication required"});
+        return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      }
+      const jobRoute=url.pathname.startsWith("/v1/jobs") || Boolean(departmentRoute);
+      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !ownerDataRoute && !(jobRoute&&isOwner) && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
       if (req.method==="POST" && url.pathname==="/v1/company/ask") {
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
@@ -676,7 +688,6 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
       }
       if (url.pathname==="/v1/company/overview" || url.pathname==="/v1/company/daily-reports" || url.pathname==="/v1/company/employees" || url.pathname==="/v1/company/analytics" || url.pathname==="/v1/company/financials") {
         if (req.method!=="GET") return json(res,405,{ok:false,error:"Method Not Allowed"},{Allow:"GET"});
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         try {
           const listed=await callSheets("listSheets");
           if (!Array.isArray(listed.sheets)) return json(res,502,{ok:false,error:"Invalid sheet list"});
@@ -719,9 +730,9 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           return json(res,503,{ok:false,error:"Company data is temporarily unavailable"});
         }
       }
-      const departmentTaskMatch=/^\/v1\/departments\/([a-z]+)\/tasks$/.exec(url.pathname);
+      const departmentTaskMatch=departmentRoute;
       if ((departmentTaskMatch && req.method==="POST") || (url.pathname==="/v1/content/tasks" && req.method==="POST")) {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+        if (!isOwner && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const d=await readJson(req), departmentId=url.pathname==="/v1/content/tasks"?"content":departmentTaskMatch[1];
@@ -801,7 +812,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,404,{ok:false,error:"Not Found"});
       }
       if (url.pathname.startsWith("/v1/jobs")) {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+        if (!isOwner && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
         if (req.method==="GET" && url.pathname==="/v1/jobs") {
           const status=url.searchParams.get("status")||undefined;
@@ -810,7 +821,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
             return json(res,400,{ok:false,error:"Invalid job list parameters"});
           }
           const jobs=await jobStore.list({status,limit});
-          return json(res,200,{ok:true,jobs});
+          const shown=isOwner?jobs:jobs.filter(job=>!holdsCompanyData(job));
+          return json(res,200,{ok:true,jobs:shown,ownerOnlyCount:jobs.length-shown.length});
         }
         if (req.method==="POST" && url.pathname==="/v1/jobs") {
           if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
@@ -826,11 +838,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         const match=/^\/v1\/jobs\/([0-9a-f-]{36})(?:\/(cancel|retry))?$/.exec(url.pathname);
         if (match && req.method==="GET" && !match[2]) {
           const job=await jobStore.get(match[1]);
+          if (job && !isOwner && holdsCompanyData(job)) return json(res,403,{ok:false,error:"Owner authentication required"});
           return job?json(res,200,{ok:true,job}):json(res,404,{ok:false,error:"Job not found"});
         }
         if (match && req.method==="POST" && match[2]) {
           const job=await jobStore.get(match[1]);
           if (!job) return json(res,404,{ok:false,error:"Job not found"});
+          if (!isOwner && holdsCompanyData(job)) return json(res,403,{ok:false,error:"Owner authentication required"});
           if (match[2]==="cancel" && ["queued","failed"].includes(job.status)) {
             const updated=await jobStore.transition(job.id,"cancelled");
             return json(res,200,{ok:true,job:updated});
@@ -1028,11 +1042,6 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
       if (req.method==="GET" && url.pathname==="/v1/sheets/list") {
         if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         const r=await callSheets("listSheets"); return json(res,200,{ok:true,sheets:r.sheets});
-      }
-      // Any sheet can be named here, so the general API token is not enough.
-      if (ownerSheetRoute && !isAuthorized(req,ownerToken)) {
-        if (isAuthorized(req,token)) return json(res,403,{ok:false,error:"Owner authentication required"});
-        return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
       }
       if (req.method==="GET" && url.pathname==="/v1/sheets/read") {
         const sheetName=url.searchParams.get("sheetName")||"", startRow=Number(url.searchParams.get("startRow")||1), numRows=Number(url.searchParams.get("numRows")||20);

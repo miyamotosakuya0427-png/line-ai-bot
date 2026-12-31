@@ -51,6 +51,8 @@ Open the service root URL, enter the JARVIS API token, connect, and submit a req
 
 All API endpoints except `GET /health` and the dashboard shell require `Authorization: Bearer <token>`.
 
+All `/v1/company/*` routes, and tasks and answers of the departments that read company data (`hr`, `construction`, `jarvis`, `management`, `tax`), require the owner token (`JARVIS_OWNER_TOKEN`). The general API token gets `403`.
+
 - `GET /v1/company/overview` (read-only counts and five recent reports)
 - `GET /v1/company/employees` (approved non-sensitive employee fields)
 - `GET /v1/company/daily-reports?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=20`
