@@ -78,3 +78,13 @@ test("a lost response can be retried, and ordinary questions are left to the AI 
   const source = { type: "user", userId: ADMIN };
   for (const message of ["消費税って何?", "税務署はどこ?", "申告期限を過ぎたら?"]) assert.equal(bot.handles(message, source), false, message);
 });
+
+test("the closing day is not taken from the start of a period", async (t) => {
+  const app = await start(t);
+  for (const text of ["決算日 期間4月1日から3月31日 本則 年2回", "4月1日〜3月31日 決算日3月31日 本則 年2回", "3月31日決算 4月1日から 本則 年二回"]) {
+    assert.match((await app.say(ADMIN, "税務設定 " + text)).text, /決算日:3月31日\n[\s\S]*源泉所得税:年2回/, text);
+  }
+  assert.match((await app.say(ADMIN, "税務設定 4月1日と3月31日 本則 年2回")).text, /分かりませんでした:決算日/);
+  assert.match((await app.say(ADMIN, "税務設定 決算日2月28日 本則 年2回")).text, /月末の場合は「2月末」/);
+  assert.doesNotMatch((await app.say(ADMIN, "税務設定 決算日2月末 本則 年2回")).text, /月末の場合は/);
+});

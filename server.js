@@ -337,6 +337,7 @@ if (require.main === module) {
   server.keepAliveTimeout = 5_000;
   server.listen(PORT, "0.0.0.0", () => {
     console.info("LINE AI Bot running on port " + PORT);
+    void require("./jarvis-client").wakeJarvis();
   });
   // Finish replies already in progress before a deploy or restart stops the process.
   const shutdown = () => server.close(async () => {

@@ -409,3 +409,25 @@ test("asking how to use the bot is an ordinary question when JARVIS is not confi
   await bot.waitForReplies(1);
   assert.deepEqual(bot.asked, ["使い方"]);
 });
+
+test("JARVIS is woken without a token or any data, and a failure does no harm", async (t) => {
+  const { wakeJarvis } = require("./jarvis-client");
+  const saved = { fetch: global.fetch, url: process.env.JARVIS_BASE_URL, token: process.env.JARVIS_LINE_BOT_TOKEN };
+  t.after(() => {
+    global.fetch = saved.fetch;
+    for (const [name, value] of [["JARVIS_BASE_URL", saved.url], ["JARVIS_LINE_BOT_TOKEN", saved.token]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+  const calls = [];
+  global.fetch = async (url, options) => { calls.push([String(url), options]); throw new Error("asleep"); };
+  delete process.env.JARVIS_BASE_URL;
+  await wakeJarvis();
+  assert.equal(calls.length, 0);
+  process.env.JARVIS_BASE_URL = "https://jarvis.example.com";
+  process.env.JARVIS_LINE_BOT_TOKEN = "secret";
+  await wakeJarvis();
+  assert.equal(calls[0][0], "https://jarvis.example.com/health");
+  assert.equal(calls[0][1].headers, undefined);
+  assert.equal(calls[0][1].body, undefined);
+});
