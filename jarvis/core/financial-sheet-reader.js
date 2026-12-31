@@ -7,7 +7,6 @@ const INVOICE_SHEET = "09 請求";
 const PAYMENT_SHEET = "10 入金";
 const SALES_HEADERS = ["売上ID","日付","現場ID","現場名","得意先","内容","税抜売上","消費税","税込売上","請求ID","備考","登録日時"];
 const EXPENSE_HEADERS = ["経費ID","日付","現場ID","現場名","区分","項目","支払先","税抜金額","消費税","税込金額","支払方法","領収書URL","備考","登録日時"];
-const MAX_DATA_ROWS = 99;
 const INVOICE_HEADERS = ["請求ID","請求書番号","発行日","支払期限","現場ID","現場名","得意先","税抜金額","消費税","請求金額","入金済額","未入金額","状態","備考"];
 const PAYMENT_HEADERS = ["入金ID","入金日","請求ID","現場ID","現場名","得意先","入金額","入金方法","口座","備考"];
 
@@ -26,6 +25,13 @@ function parseYen(value) {
   const number=Number(raw);
   return Number.isSafeInteger(number)&&number>=0?number:null;
 }
+// Corrections and refunds may be negative. The rules match the LINE summary.
+function parseSignedYen(value) {
+  const raw=String(value??"").trim().replace(/[¥￥,円\s]/g,"");
+  if (!/^-?\d+(?:\.\d+)?$/.test(raw)) return null;
+  const number=Math.round(Number(raw));
+  return Number.isSafeInteger(number)?number:null;
+}
 function indexHeaders(row, expected, sheetName) {
   if (!Array.isArray(row) || JSON.stringify(row.map(v=>String(v).trim()))!==JSON.stringify(expected)) {
     const error=new Error("財務シートの列見出しが想定と一致しません: "+sheetName);
@@ -37,33 +43,33 @@ function indexHeaders(row, expected, sheetName) {
 function cell(row, map, key) { return row[map.get(key)]??""; }
 function readFinancialSheets({salesRows,expenseRows}) {
   if (!Array.isArray(salesRows)||!Array.isArray(expenseRows)) throw new Error("Financial sheet rows are required");
-  if (salesRows.length>MAX_DATA_ROWS+1||expenseRows.length>MAX_DATA_ROWS+1) throw new Error("Financial sheet sample limit exceeded");
   const salesMap=indexHeaders(salesRows[0],SALES_HEADERS,SALES_SHEET);
   const expenseMap=indexHeaders(expenseRows[0],EXPENSE_HEADERS,EXPENSE_SHEET);
   const records=[];
-  for (const row of salesRows.slice(1)) {
-    if (!row.some(value=>String(value??"").trim())) continue;
-    const date=parseDate(cell(row,salesMap,"日付"));
-    const amountYen=parseYen(cell(row,salesMap,"税抜売上"));
-    if (!date||amountYen===null) throw new Error("売上シートに日付または税抜売上の不正データがあります");
-    records.push({kind:"revenue",date,project:String(cell(row,salesMap,"現場ID")).trim()||"現場ID未設定",category:"工事売上",amountYen});
-  }
-  for (const row of expenseRows.slice(1)) {
-    if (!row.some(value=>String(value??"").trim())) continue;
-    const date=parseDate(cell(row,expenseMap,"日付"));
-    const amountYen=parseYen(cell(row,expenseMap,"税抜金額"));
-    if (!date||amountYen===null) throw new Error("経費シートに日付または税抜金額の不正データがあります");
-    const category=String(cell(row,expenseMap,"区分")).trim()||"経費";
-    records.push({kind:"expense",date,project:String(cell(row,expenseMap,"現場ID")).trim()||"現場ID未設定",category,amountYen});
-  }
-  return {...summarizeFinancialRecords(records),salesRecordCount:salesRows.length-1,expenseRecordCount:expenseRows.length-1,
-    sourceSheets:[SALES_SHEET,EXPENSE_SHEET],sampleLimit:MAX_DATA_ROWS,
+  // One unreadable row must not hide the whole total, so it is counted instead.
+  const readKind=(rows,map,{kind,net,gross,category})=>{
+    const filled=rows.slice(1).filter(row=>row.some(value=>String(value??"").trim()));
+    let count=0;
+    for (const row of filled) {
+      const date=parseDate(cell(row,map,"日付"));
+      const amountYen=parseSignedYen(cell(row,map,net));
+      if (!date||amountYen===null||parseSignedYen(cell(row,map,gross))===null) continue;
+      records.push({kind,date,project:String(cell(row,map,"現場ID")).trim()||"現場ID未設定",category:category(row),amountYen});
+      count++;
+    }
+    return {count,skipped:filled.length-count};
+  };
+  const sales=readKind(salesRows,salesMap,{kind:"revenue",net:"税抜売上",gross:"税込売上",category:()=>"工事売上"});
+  const expenses=readKind(expenseRows,expenseMap,{kind:"expense",net:"税抜金額",gross:"税込金額",category:row=>String(cell(row,expenseMap,"区分")).trim()||"経費"});
+  const skippedRows=sales.skipped+expenses.skipped;
+  return {...summarizeFinancialRecords(records),salesRecordCount:sales.count,expenseRecordCount:expenses.count,
+    skippedSalesRows:sales.skipped,skippedExpenseRows:expenses.skipped,
+    sourceSheets:[SALES_SHEET,EXPENSE_SHEET],
     basis:"税抜売上－税抜経費の登録済みデータ。外注費・材料費など別タブとの二重計上を避けるため、ここでは売上・経費タブのみを集計。",
-    completeness:"各シート先頭99件のサンプル。全件集計ではありません。請求・入金・未収金、未登録原価、税務上の利益とは異なります。"};
+    completeness:"各シートの全件を集計。"+(skippedRows?`日付または金額を読めない${skippedRows}行（売上${sales.skipped}行、経費${expenses.skipped}行）は含みません。`:"")+"請求・入金・未収金、未登録原価、税務上の利益とは異なります。"};
 }
 function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   if (!Array.isArray(invoiceRows)||!Array.isArray(paymentRows)) throw new Error("Receivables sheet rows are required");
-  if (invoiceRows.length>MAX_DATA_ROWS+1||paymentRows.length>MAX_DATA_ROWS+1) throw new Error("Receivables sample limit exceeded");
   if (!parseDate(asOfDate)) throw new Error("Invalid receivables as-of date");
   const invoiceMap=indexHeaders(invoiceRows[0],INVOICE_HEADERS,INVOICE_SHEET);
   const paymentMap=indexHeaders(paymentRows[0],PAYMENT_HEADERS,PAYMENT_SHEET);
@@ -110,9 +116,9 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
     paymentReconciliationDifferenceYen:paymentTotalYen-invoiceReceivedYen,
     overdueInvoiceCount:overdue.length,overdueYen:overdue.reduce((sum,row)=>sum+row.outstandingYen,0),
     byProject:[...byProject.values()].sort((a,b)=>b.outstandingYen-a.outstandingYen).slice(0,10),
-    asOfDate,sourceSheets:[INVOICE_SHEET,PAYMENT_SHEET],sampleLimit:MAX_DATA_ROWS,
+    asOfDate,sourceSheets:[INVOICE_SHEET,PAYMENT_SHEET],
     note:"請求シートの入金済額・未入金額を請求残高の基準として集計。入金タブの合計との差額は照合用であり、自動補正しません。"
   };
 }
 
-module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,MAX_DATA_ROWS,readFinancialSheets,readReceivablesSheets,parseDate,parseYen};
+module.exports={SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialSheets,readReceivablesSheets,parseDate,parseYen};

@@ -53,6 +53,7 @@ async function startFlow(t, bot, extraSheets = {}) {
   };
   const ss = {
     getSheetByName: (name) => sheets[name] || null,
+    getSheets: () => Object.keys(sheets).map((name) => ({ getName: () => name })),
     getSpreadsheetTimeZone: () => "Asia/Tokyo",
     insertSheet: (name) => (sheets[name] = makeSheet([]))
   };

@@ -28,7 +28,7 @@ test("overview returns counts and recent reports only", () => {
   const dailyReportRows = [DAILY_REPORT_HEADERS,["DR-1","2026-11-15","2026-11-15","EMP003","山田太郎","岡山現場","掘削","08:00","17:00",60,3,"","",""]];
   const result = buildCompanyOverview({employeeRows,dailyReportRows});
   assert.equal(result.activeEmployeeCount,1);
-  assert.equal(result.dailyReportCountSampled,1);
+  assert.equal(result.dailyReportCount,1);
   assert.equal(result.recentDailyReports[0].reportId,"DR-1");
   assert.equal(JSON.stringify(result).includes("090"),false);
 });

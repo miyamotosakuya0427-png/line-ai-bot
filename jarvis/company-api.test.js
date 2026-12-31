@@ -42,7 +42,7 @@ test("company overview requires bearer authentication and performs read-only app
     const result=await response.json();
     assert.equal(response.status,200);
     assert.equal(result.activeEmployeeCount,1);
-    assert.equal(result.dailyReportCountSampled,1);
+    assert.equal(result.dailyReportCount,1);
     assert.equal(result.recentDailyReports[0].siteName,"岡山現場");
     assert.equal(JSON.stringify(result).includes("090-0000"),false);
     assert.deepEqual(calls.map(call=>call.action),["listSheets","readRows","readRows"]);

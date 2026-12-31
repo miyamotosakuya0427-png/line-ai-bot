@@ -9,9 +9,10 @@ const { createWorker } = require("./core/worker");
 const { createOpenAIHandler } = require("./core/openai-handler");
 const { dashboardPage } = require("./dashboard");
 const { commandCenterDashboardPage } = require("./command-center-dashboard");
-const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, buildCompanyOverview, filterDailyReports } = require("./core/company-reader");
+const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, countUnreadableReports, buildCompanyOverview, filterDailyReports } = require("./core/company-reader");
 const { buildDailyReportAnalytics } = require("./core/company-analytics");
 const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialSheets, readReceivablesSheets } = require("./core/financial-sheet-reader");
+const { readAllRows } = require("./core/sheet-rows");
 const { saveReport, listReports, changeReport } = require("./core/daily-report-entry");
 const { saveLineFinanceEntry, listLineExpenseRequests, reviewLineExpenseRequest, summarizeMonth } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
@@ -128,6 +129,25 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
     const result=await response.json();
     if (!result || result.ok!==true) { const e=new Error("Google Sheets service rejected the request"); e.statusCode=result?.error==="Unauthorized"?502:400; throw e; }
     return result;
+  }
+
+  // Resolves to every row of the sheet, header included.
+  async function readSheet(sheetName) {
+    return {rows:await readAllRows(range=>callSheets("readRows",range),sheetName)};
+  }
+
+  // A problem in the invoice or payment sheet must not hide sales and expenses.
+  async function readReceivables(sheetNames) {
+    if (!sheetNames.includes(INVOICE_SHEET) || !sheetNames.includes(PAYMENT_SHEET)) {
+      return {status:"請求・入金シートが見つからないため、未収金集計は未接続です。"};
+    }
+    try {
+      const [invoices,payments]=await Promise.all([readSheet(INVOICE_SHEET),readSheet(PAYMENT_SHEET)]);
+      const asOfDate=now().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"});
+      return {summary:readReceivablesSheets({invoiceRows:invoices.rows,paymentRows:payments.rows,asOfDate})};
+    } catch {
+      return {status:"請求・入金シートに読めない行があるか、読み取りに失敗したため、未収金は集計していません。"};
+    }
   }
 
   async function saveDailyReport(res,d,lineUserId,reportId) {
@@ -601,22 +621,18 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         }
         const listed=await callSheets("listSheets");
         if (!Array.isArray(listed.sheets) || !listed.sheets.includes(DAILY_REPORT_SHEET)) return json(res,503,{ok:false,error:"Daily report sheet is not available"});
-        const daily=await callSheets("readRows",{sheetName:DAILY_REPORT_SHEET,startRow:1,numRows:100});
+        const daily=await readSheet(DAILY_REPORT_SHEET);
         const reports=readDailyReports(daily.rows);
-        const companyContext={dailyReportAnalytics:buildDailyReportAnalytics(reports),source:"Google Sheets / 03 日報",sampleLimit:99};
+        const companyContext={dailyReportAnalytics:buildDailyReportAnalytics(reports,{skippedRows:countUnreadableReports(daily.rows)}),source:"Google Sheets / 03 日報"};
         if (listed.sheets.includes(SALES_SHEET) && listed.sheets.includes(EXPENSE_SHEET)) {
           const [sales,expenses]=await Promise.all([
-            callSheets("readRows",{sheetName:SALES_SHEET,startRow:1,numRows:100}),
-            callSheets("readRows",{sheetName:EXPENSE_SHEET,startRow:1,numRows:100})
+            readSheet(SALES_SHEET),
+            readSheet(EXPENSE_SHEET)
           ]);
           companyContext.financialSummary=readFinancialSheets({salesRows:sales.rows,expenseRows:expenses.rows});
-          if (listed.sheets.includes(INVOICE_SHEET) && listed.sheets.includes(PAYMENT_SHEET)) {
-            const [invoices,payments]=await Promise.all([
-              callSheets("readRows",{sheetName:INVOICE_SHEET,startRow:1,numRows:100}),
-              callSheets("readRows",{sheetName:PAYMENT_SHEET,startRow:1,numRows:100})
-            ]);
-            companyContext.receivablesSummary=readReceivablesSheets({invoiceRows:invoices.rows,paymentRows:payments.rows,asOfDate:now().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"})});
-          }
+          const receivables=await readReceivables(listed.sheets);
+          if (receivables.summary) companyContext.receivablesSummary=receivables.summary;
+          else companyContext.receivablesStatus=receivables.status;
         } else {
           companyContext.financialDataStatus="売上・経費シートが見つからないため、財務数値は回答対象外です。";
         }
@@ -631,45 +647,40 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           if (!Array.isArray(listed.sheets)) return json(res,502,{ok:false,error:"Invalid sheet list"});
           if (url.pathname==="/v1/company/employees") {
             if (!listed.sheets.includes(EMPLOYEE_SHEET)) return json(res,404,{ok:false,error:"Employee sheet not found"});
-            const read=await callSheets("readRows",{sheetName:EMPLOYEE_SHEET,startRow:1,numRows:100});
-            return json(res,200,{ok:true,employees:readEmployees(read.rows),sampleLimit:99});
+            const read=await readSheet(EMPLOYEE_SHEET);
+            return json(res,200,{ok:true,employees:readEmployees(read.rows)});
           }
           if (url.pathname==="/v1/company/financials") {
             if (!listed.sheets.includes(SALES_SHEET) || !listed.sheets.includes(EXPENSE_SHEET)) return json(res,404,{ok:false,error:"売上・経費シートが見つかりません",availableSheets:listed.sheets});
             const [sales,expenses]=await Promise.all([
-              callSheets("readRows",{sheetName:SALES_SHEET,startRow:1,numRows:100}),
-              callSheets("readRows",{sheetName:EXPENSE_SHEET,startRow:1,numRows:100})
+              readSheet(SALES_SHEET),
+              readSheet(EXPENSE_SHEET)
             ]);
             const financials=readFinancialSheets({salesRows:sales.rows,expenseRows:expenses.rows});
-            if (listed.sheets.includes(INVOICE_SHEET) && listed.sheets.includes(PAYMENT_SHEET)) {
-              const [invoices,payments]=await Promise.all([
-                callSheets("readRows",{sheetName:INVOICE_SHEET,startRow:1,numRows:100}),
-                callSheets("readRows",{sheetName:PAYMENT_SHEET,startRow:1,numRows:100})
-              ]);
-              financials.receivables=readReceivablesSheets({invoiceRows:invoices.rows,paymentRows:payments.rows,asOfDate:now().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"})});
-            } else {
-              financials.receivablesStatus="請求・入金シートが見つからないため、未収金集計は未接続です。";
-            }
+            const receivables=await readReceivables(listed.sheets);
+            if (receivables.summary) financials.receivables=receivables.summary;
+            else financials.receivablesStatus=receivables.status;
             return json(res,200,{ok:true,financials});
           }
           if (!listed.sheets.includes(DAILY_REPORT_SHEET)) return json(res,404,{ok:false,error:"Daily report sheet not found"});
-          const daily=await callSheets("readRows",{sheetName:DAILY_REPORT_SHEET,startRow:1,numRows:100});
+          const daily=await readSheet(DAILY_REPORT_SHEET);
           const reports=readDailyReports(daily.rows);
-          if (url.pathname==="/v1/company/analytics") return json(res,200,{ok:true,analytics:buildDailyReportAnalytics(reports),sampleLimit:99});
+          if (url.pathname==="/v1/company/analytics") return json(res,200,{ok:true,analytics:buildDailyReportAnalytics(reports,{skippedRows:countUnreadableReports(daily.rows)})});
           if (url.pathname==="/v1/company/daily-reports") {
             const rawLimit=url.searchParams.get("limit");
             const limit=rawLimit===null?20:Number(rawLimit);
             const from=url.searchParams.get("from")||undefined;
             const to=url.searchParams.get("to")||undefined;
             const filtered=filterDailyReports(reports,{from,to,limit});
-            return json(res,200,{ok:true,reports:filtered,sampleLimit:99,returned:filtered.length});
+            return json(res,200,{ok:true,reports:filtered,returned:filtered.length});
           }
           if (!listed.sheets.includes(EMPLOYEE_SHEET)) return json(res,404,{ok:false,error:"Employee sheet not found"});
-          const employees=await callSheets("readRows",{sheetName:EMPLOYEE_SHEET,startRow:1,numRows:100});
-          return json(res,200,{ok:true,...buildCompanyOverview({employeeRows:employees.rows,dailyReportRows:daily.rows}),sampleLimit:99});
+          const employees=await readSheet(EMPLOYEE_SHEET);
+          return json(res,200,{ok:true,...buildCompanyOverview({employeeRows:employees.rows,dailyReportRows:daily.rows})});
         } catch(error) {
           if (error.code==="INVALID_QUERY") return json(res,400,{ok:false,error:error.message});
           if (error.code==="SHEET_SCHEMA_MISMATCH" || error.code==="SHEET_DATA_UNAVAILABLE") return json(res,503,{ok:false,error:"Company sheet schema or data is not ready"});
+          if (error.code==="SHEET_TOO_LARGE") return json(res,503,{ok:false,error:"行数が多いため全件を集計できません。Apps Scriptを最新版に更新してください。"});
           return json(res,503,{ok:false,error:"Company data is temporarily unavailable"});
         }
       }
@@ -687,9 +698,9 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
             if (!Array.isArray(listed.sheets) || !listed.sheets.includes(DAILY_REPORT_SHEET)) {
               companyContext={dailyReportDataStatus:"日報シートが未接続。現場実績を推測しないでください。"};
             } else {
-              const daily=await callSheets("readRows",{sheetName:DAILY_REPORT_SHEET,startRow:1,numRows:100});
+              const daily=await readSheet(DAILY_REPORT_SHEET);
               const reports=readDailyReports(daily.rows);
-              companyContext={dailyReportAnalytics:buildDailyReportAnalytics(reports)};
+              companyContext={dailyReportAnalytics:buildDailyReportAnalytics(reports,{skippedRows:countUnreadableReports(daily.rows)})};
             }
           } catch(error) {
             companyContext={dailyReportDataStatus:"日報の読み取りまたは見出し検証に失敗。実績値を推測しないでください。",schemaErrorCode:error.code||"UNAVAILABLE"};
@@ -701,18 +712,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
             if (!Array.isArray(listed.sheets) || !listed.sheets.includes(SALES_SHEET) || !listed.sheets.includes(EXPENSE_SHEET)) {
               companyContext={financialDataStatus:"売上・経費シートが未接続。数値を推測せず、必要なデータを明示してください。"};
             } else {
-              const sales=await callSheets("readRows",{sheetName:SALES_SHEET,startRow:1,numRows:100});
-              const expenses=await callSheets("readRows",{sheetName:EXPENSE_SHEET,startRow:1,numRows:100});
+              const sales=await readSheet(SALES_SHEET);
+              const expenses=await readSheet(EXPENSE_SHEET);
               const financials=readFinancialSheets({salesRows:sales.rows,expenseRows:expenses.rows});
               companyContext={financials};
-              if (listed.sheets.includes(INVOICE_SHEET)&&listed.sheets.includes(PAYMENT_SHEET)) {
-                const invoices=await callSheets("readRows",{sheetName:INVOICE_SHEET,startRow:1,numRows:100});
-                const payments=await callSheets("readRows",{sheetName:PAYMENT_SHEET,startRow:1,numRows:100});
-                const asOfDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit"}).format(now());
-                companyContext.receivables=readReceivablesSheets({invoiceRows:invoices.rows,paymentRows:payments.rows,asOfDate});
-              } else {
-                companyContext.receivablesStatus="請求・入金シートは未接続。売上・経費集計とは分けて確認してください。";
-              }
+              const receivables=await readReceivables(listed.sheets);
+              if (receivables.summary) companyContext.receivables=receivables.summary;
+              else companyContext.receivablesStatus=receivables.status;
             }
           } catch(error) {
             companyContext={financialDataStatus:"財務シートの読み取りまたは見出し検証に失敗。数値を推測せず、管理者確認が必要です。",schemaErrorCode:error.code||"UNAVAILABLE"};

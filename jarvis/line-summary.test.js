@@ -116,3 +116,35 @@ test("the sheet side also refuses company totals to anyone but an administrator"
   assert.equal(request({}).ok, false);
   assert.deepEqual(Object.keys(request({ employeeId: "EMP901" })), ["ok", "reports"]);
 });
+
+test("the JARVIS screen and LINE show the same totals beyond 100 rows", async (t) => {
+  const many = (make) => Array.from({ length: 250 }, (_, i) => make(i % 2 ? "2026-12-10" : "2026/11/5", i));
+  const { ask, sheets } = await start(t, {
+    sales: [...many((date, i) => sale(date, "A邸", 1000 + i)), sale("2026-12-11", "A邸", -500), sale("不明", "A邸", 9)],
+    expenses: many((date, i) => expense(date, "A邸", 100 + i)),
+    reports: many((date) => report(date, "EMP901", "A邸", "8:00", "17:00", 2))
+  });
+  sheets["03 日報"].rows.slice(1).forEach((row, i) => { row[0] = "DR-" + i; });
+  const get = async (path) => (await fetch(process.env.JARVIS_BASE_URL + path, { headers: { Authorization: "Bearer " + "t".repeat(40) } })).json();
+  const { financials } = await get("/v1/company/financials");
+  const { analytics } = await get("/v1/company/analytics");
+  const text = (await ask(ADMIN)).text;
+  const line = (name) => Number(new RegExp(`${name}:(-?[\\d,]+)円`).exec(text)[1].replaceAll(",", ""));
+  const [december] = financials.byMonth;
+  assert.equal(december.name, "2026-12");
+  assert.deepEqual([december.revenueYen, december.expenseYen, december.profitYen], [line("売上"), line("経費"), line("差額")]);
+  assert.deepEqual([financials.salesRecordCount, financials.expenseRecordCount, financials.skippedSalesRows], [251, 250, 1]);
+  assert.deepEqual([analytics.reportCount, analytics.workerDays, analytics.estimatedPersonHours], [250, 500, 4000]);
+});
+
+test("a broken invoice sheet does not hide sales and expenses on the screen", async (t) => {
+  const { INVOICE_HEADERS, PAYMENT_HEADERS } = require("./core/financial-sheet-reader");
+  await start(t, { sales: [sale("2026-12-10", "A邸", 5000)], extra: {
+    "09 請求": [[...INVOICE_HEADERS], ["I-1", "", "", "不明", "", "", "", "", "", "未定"]], "10 入金": [[...PAYMENT_HEADERS]]
+  } });
+  const response = await fetch(process.env.JARVIS_BASE_URL + "/v1/company/financials", { headers: { Authorization: "Bearer " + "t".repeat(40) } });
+  const { financials } = await response.json();
+  assert.equal(financials.revenueYen, 5000);
+  assert.equal(financials.receivables, undefined);
+  assert.match(financials.receivablesStatus, /未収金は集計していません/);
+});

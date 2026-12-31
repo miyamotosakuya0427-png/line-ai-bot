@@ -8,7 +8,7 @@ function minutesBetween(start, end) {
   if (sh > 23 || eh > 23 || sm > 59 || em > 59 || to < from) return 0;
   return Math.max(0, to - from);
 }
-function buildDailyReportAnalytics(reports) {
+function buildDailyReportAnalytics(reports, { skippedRows = 0 } = {}) {
   if (!Array.isArray(reports)) throw new Error("Reports must be an array");
   const siteCounts = new Map(), dateCounts = new Map(), equipmentCounts = new Map();
   let workerDays = 0, estimatedPersonHours = 0, validTimeReports = 0;
@@ -25,6 +25,6 @@ function buildDailyReportAnalytics(reports) {
   }
   const top = map => [...map.entries()].sort((a,b) => b[1]-a[1] || a[0].localeCompare(b[0])).slice(0,10).map(([name,count])=>({name,count}));
   const recentWorkDates = [...dateCounts.entries()].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,14).map(([date,count])=>({date,reportCount:count}));
-  return {reportCount:reports.length,siteCount:siteCounts.size,workerDays,estimatedPersonHours:Math.round(estimatedPersonHours*10)/10,validTimeReports,topSites:top(siteCounts),topEquipment:top(equipmentCounts),recentWorkDates,dataScope:"取得できた最大99件の日報サンプル。全期間の確定集計ではありません。"};
+  return {reportCount:reports.length,siteCount:siteCounts.size,workerDays,estimatedPersonHours:Math.round(estimatedPersonHours*10)/10,validTimeReports,topSites:top(siteCounts),topEquipment:top(equipmentCounts),recentWorkDates,skippedRows,dataScope:"登録済みの日報を全件集計。"+(skippedRows?`日報IDまたは作業日を読めない${skippedRows}行は含みません。`:"")};
 }
 module.exports={buildDailyReportAnalytics};

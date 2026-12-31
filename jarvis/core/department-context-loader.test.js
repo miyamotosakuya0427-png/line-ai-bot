@@ -17,7 +17,7 @@ function makeLoader(rowsBySheet){
    const body=JSON.parse(options.body);sent.push(body);
    assert.equal(body.action,"readRows");
    assert.equal(body.startRow,1);
-   assert.equal(body.numRows,100);
+   assert.equal(body.numRows,2000);
    return {ok:true,json:async()=>({ok:true,rows:rowsBySheet[body.sheetName]||[]})};
   }
  });
@@ -119,7 +119,7 @@ test("fails closed when Apps Script exceeds the requested row bound",async()=>{
  const loader=createDepartmentContextLoader({
   sheetsUrl:"https://script.google.com/macros/s/test-id/exec",
   sheetsToken:"secret-token-that-must-not-leak",
-  fetchImpl:async()=>({ok:true,json:async()=>({ok:true,rows:Array.from({length:101},()=>employeeHeaders)})})
+  fetchImpl:async()=>({ok:true,json:async()=>({ok:true,rows:Array.from({length:2001},()=>employeeHeaders)})})
  });
  const result=await loader.load("hr");
  assert.equal(result.status,"partial");

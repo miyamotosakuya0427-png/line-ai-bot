@@ -58,12 +58,13 @@ function doPost(e) {
 
     if (data.action === "readRows") {
       const start = Math.max(1, Number(data.startRow) || 1);
-      const count = Math.min(100, Math.max(1, Number(data.numRows) || 20));
+      const count = Math.min(2000, Math.max(1, Number(data.numRows) || 20));
       const last = sheet.getLastRow();
       const cols = Math.min(20, Math.max(1, sheet.getLastColumn()));
-      if (start > last) return output({ ok: true, rows: [] });
+      if (start > last) return output({ ok: true, total: last, rows: [] });
       return output({
         ok: true,
+        total: last,
         rows: sheet.getRange(start, 1, Math.min(count, last - start + 1), cols).getDisplayValues()
       });
     }

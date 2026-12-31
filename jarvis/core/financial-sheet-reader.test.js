@@ -10,12 +10,15 @@ test("reads only exact approved financial headers and aggregates tax-exclusive y
  assert.equal(result.profitMargin,60);assert.equal(result.byProject[0].name,"P1");
  assert.deepEqual(result.sourceSheets,["04 売上","05 経費"]);
 });
-test("fails closed on unknown headers, invalid amounts, and malformed dates",()=>{
+test("fails closed on unknown headers",()=>{
  assert.throws(()=>readFinancialSheets({salesRows:[["売上ID","別の日付"]],expenseRows:expenses}),/見出し/);
- const bad=[SALES_HEADERS,["S-2","2026/02/30","P1","現場","","","100","","","","",""]];
- assert.throws(()=>readFinancialSheets({salesRows:bad,expenseRows:expenses}),/不正データ/);
- const badAmount=[...sales.slice(0,1),["S-2","2026/11/01","P1","現場","","","-100","","","","",""]];
- assert.throws(()=>readFinancialSheets({salesRows:badAmount,expenseRows:expenses}),/不正データ/);
+});
+test("counts unreadable rows instead of hiding them, and includes negative corrections",()=>{
+ const row=(date,net,gross=net)=>["S",date,"P1","現場","","",net,"",gross,"","",""];
+ const result=readFinancialSheets({salesRows:[...sales,row("2026/02/30","100"),row("2026/11/01","未定"),row("2026/11/01","100",""),row("2026/11/03","-100,000"),Array(12).fill("")],expenseRows:expenses});
+ assert.equal(result.revenueYen,900000);assert.equal(result.salesRecordCount,2);assert.equal(result.skippedSalesRows,3);
+ assert.match(result.completeness,/全件[\s\S]*読めない3行/);
+ assert.doesNotMatch(readFinancialSheets({salesRows:sales,expenseRows:expenses}).completeness,/含みません/);
 });
 test("does not expose customers, payees, invoice ids, receipts or notes",()=>{
  const result=readFinancialSheets({salesRows:sales,expenseRows:expenses});

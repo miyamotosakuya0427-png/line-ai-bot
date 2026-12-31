@@ -54,8 +54,8 @@ All API endpoints except `GET /health` and the dashboard shell require `Authoriz
 - `GET /v1/company/overview` (read-only counts and five recent reports)
 - `GET /v1/company/employees` (approved non-sensitive employee fields)
 - `GET /v1/company/daily-reports?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=20`
-- `GET /v1/company/analytics` (aggregate sample of up to 99 daily reports)
-- `GET /v1/company/financials` (read-only aggregate of up to 99 rows each from `売上` and `経費`; includes receivables when both invoice tabs exist)
+- `GET /v1/company/analytics` (aggregate of all daily reports)
+- `GET /v1/company/financials` (read-only aggregate of all rows from `売上` and `経費`; includes receivables when both invoice tabs exist)
 - `POST /v1/company/ask` with `{request}` (queues an AI question grounded in daily-report aggregates)
 - `GET /v1/departments` (authenticated department roles and approval policy)
 - `GET /v1/content/workflow` (authenticated video production stages, quality checklist, and approval gates)
@@ -83,7 +83,7 @@ The approval journal uses `JARVIS_APPROVAL_STORE_PATH`; if omitted while `JARVIS
 
 ## Financial sheet schema
 
-The read-only financial reader requires the exact existing headers below and fails closed if the schema differs. It reads at most 99 data rows per sheet, uses tax-exclusive amounts, and intentionally reads only `売上` and `経費` to avoid double counting separate `外注費` or `材料費` tabs.
+The read-only financial reader requires the exact existing headers below and fails closed if the schema differs. It reads every row, counts rows it cannot read, uses tax-exclusive amounts, and intentionally reads only `売上` and `経費` to avoid double counting separate `外注費` or `材料費` tabs.
 
 - `売上`: `売上ID`, `日付`, `現場ID`, `現場名`, `得意先`, `内容`, `税抜売上`, `消費税`, `税込売上`, `請求ID`, `備考`, `登録日時`
 - `経費`: `経費ID`, `日付`, `現場ID`, `現場名`, `区分`, `項目`, `支払先`, `税抜金額`, `消費税`, `税込金額`, `支払方法`, `領収書URL`, `備考`, `登録日時`
@@ -134,7 +134,7 @@ ONE OFFICE has an official-source fetcher with an HTTPS host allowlist derived f
 
 ### Tax and management agent context
 
-When a tax or management task asks about sales, expenses, invoices, collections, profit, accounting, tax, or cash flow, JARVIS attempts a read-only fetch of the allowlisted financial tabs. It validates exact headers, uses the bounded 99-row sample, and attaches only aggregates to the department task. Customer/payee names, site names, expense item descriptions, invoice identifiers, receipt URLs, bank accounts, employee personal data, and free-text notes are not attached; project aggregates use only the internal site ID and expense categories use only the structured `区分` field. If the tabs are missing or fail schema validation, the task receives an explicit unavailable status rather than invented figures. Invoice/collection reconciliation is included only when both optional invoice and payment tabs pass validation. The optional tab names `09 請求` and `10 入金` and their exact headers are implementation assumptions from the proposed sheet design, not a verified live spreadsheet schema; the reader fails closed if they are absent or differ. Do not treat receivables figures as live until the actual sheet names and headers are confirmed.
+When a tax or management task asks about sales, expenses, invoices, collections, profit, accounting, tax, or cash flow, JARVIS attempts a read-only fetch of the allowlisted financial tabs. It validates exact headers, reads every row, and attaches only aggregates to the department task. Customer/payee names, site names, expense item descriptions, invoice identifiers, receipt URLs, bank accounts, employee personal data, and free-text notes are not attached; project aggregates use only the internal site ID and expense categories use only the structured `区分` field. If the tabs are missing or fail schema validation, the task receives an explicit unavailable status rather than invented figures. Invoice/collection reconciliation is included only when both optional invoice and payment tabs pass validation. The optional tab names `09 請求` and `10 入金` and their exact headers are implementation assumptions from the proposed sheet design, not a verified live spreadsheet schema; the reader fails closed if they are absent or differ. Do not treat receivables figures as live until the actual sheet names and headers are confirmed.
 
 
 The subsidy monitor also stores bounded SHA-256 fingerprints for successfully fetched official pages in each completed job result and compares them with the previous completed run. It classifies each source as new, changed, unchanged, or unverified; an unavailable page is never interpreted as a closed subsidy. Only source metadata/fingerprints are retained for comparison, not full page dumps.
@@ -142,7 +142,7 @@ The subsidy monitor also stores bounded SHA-256 fingerprints for successfully fe
 
 ### Department-specific company context
 
-Construction tasks about site activity or daily reports receive read-only aggregate analytics from `03 日報` (maximum 99 sampled rows): site counts, worker-days, estimated person-hours, equipment, and recent work dates. Employee names, IDs, phone numbers, pay, free-text notes, and row-level reports are not passed to the construction agent. Missing or invalid sheet data is reported as unavailable rather than estimated.
+Construction tasks about site activity or daily reports receive read-only aggregate analytics from `03 日報` (all rows): site counts, worker-days, estimated person-hours, equipment, and recent work dates. Employee names, IDs, phone numbers, pay, free-text notes, and row-level reports are not passed to the construction agent. Missing or invalid sheet data is reported as unavailable rather than estimated.
 - `GET /v1/content/batches` and `POST /v1/content/batches` (authenticated persistent video queue, up to 100 ideas per batch)
 - `GET /v1/content/approvals` (video owner-review inbox)
 - `GET /v1/content/videos/:id/plan` (read the associated ONE CONTENT draft-job status/result)
