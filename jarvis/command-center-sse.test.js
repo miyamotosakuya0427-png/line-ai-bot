@@ -138,3 +138,52 @@ test("Command Center SSE revalidates authorization at the 15-second boundary",as
     assert.equal(listenerClosed,1,"periodic authorization failure releases the listener");
   }finally{await closeServer(server);}
 });
+
+test("Command Center SSE releases the listener promptly when the client disconnects during a replay query",async()=>{
+  let replayCalls=0,listenerClosed=0,releaseReplay,replayBlocked;
+  const blocked=new Promise(resolve=>{replayBlocked=resolve;});
+  const outbox={
+    async replay(){
+      // Call 1 is the initial replay; call 2 is the first query of the stream loop.
+      if(++replayCalls===2){replayBlocked();await new Promise(resolve=>{releaseReplay=resolve;});}
+      return [];
+    },
+    async listen(){return async()=>{listenerClosed++;};}
+  };
+  const {server,url}=await startServer({outbox,authorizeTaskRegistry:async()=>principal});
+  try{
+    const response=await fetch(url,{headers:{Authorization:"Bearer "+API_TOKEN,"X-Task-Registry-Authorization":"Bearer "+REGISTRY_TOKEN}});
+    assert.equal(response.status,200);
+    await blocked;
+    await response.body.cancel();
+    await new Promise(resolve=>setTimeout(resolve,100));
+    releaseReplay();
+    await new Promise(resolve=>setTimeout(resolve,200));
+    assert.equal(listenerClosed,1,"a disconnect during replay must not wait for the 5-second poll");
+  }finally{releaseReplay?.();await closeServer(server);}
+});
+
+test("Command Center SSE delivers an event whose notification arrives during a replay query without polling delay",async()=>{
+  let replayCalls=0,onWake,committed=false;
+  const event={cursor:1,eventId:1,taskId:"task-1",version:1,eventType:"claimed",createdAt:"2026-11-21T10:00:00.000Z",payload:{}};
+  const outbox={
+    async replay({afterCursor}){
+      const visible=committed&&afterCursor<1?[event]:[];
+      // The event commits and notifies after this query took its snapshot.
+      if(++replayCalls===2){committed=true;onWake(1);await new Promise(resolve=>setTimeout(resolve,20));}
+      return visible;
+    },
+    async listen(callback){onWake=callback;return async()=>{};}
+  };
+  const {server,url}=await startServer({outbox,authorizeTaskRegistry:async()=>principal});
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),1500);
+  let body="";
+  try{
+    const response=await fetch(url,{headers:{Authorization:"Bearer "+API_TOKEN,"X-Task-Registry-Authorization":"Bearer "+REGISTRY_TOKEN},signal:controller.signal});
+    const reader=response.body.getReader();
+    try{while(!body.includes("id: 1\n")){const part=await reader.read();if(part.done)break;body+=new TextDecoder().decode(part.value);}}
+    catch(error){if(!controller.signal.aborted)throw error;}
+    assert.match(body,/id: 1\n/,"a notification during replay must trigger another replay immediately");
+  }finally{clearTimeout(timer);controller.abort();await closeServer(server);}
+});

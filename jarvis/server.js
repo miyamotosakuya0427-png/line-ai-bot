@@ -240,9 +240,12 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           return json(res,503,{ok:false,error:"Durable event replay unavailable; use authenticated polling"});
         }
         let closeListener;
-        let closed=false,wakeResolve=null,lastHeartbeatAt=Date.now(),cursor=cursorStart,reauthTimer=null,reauthBusy=false;
-        const wake=()=>{if(wakeResolve){const resolve=wakeResolve;wakeResolve=null;resolve();}};
-        const waitForWake=()=>new Promise(resolve=>{const timer=setTimeout(()=>{wakeResolve=null;resolve();},5000);wakeResolve=()=>{clearTimeout(timer);wakeResolve=null;resolve();};});
+        let closed=false,wakeResolve=null,wakePending=false,lastHeartbeatAt=Date.now(),cursor=cursorStart,reauthTimer=null,reauthBusy=false;
+        // A wake-up can arrive while the loop is replaying or writing rather than
+        // waiting. Remember it, or a disconnect/notification is ignored for 5 seconds
+        // and the PostgreSQL listener outlives its connection.
+        const wake=()=>{wakePending=true;if(wakeResolve){const resolve=wakeResolve;wakeResolve=null;resolve();}};
+        const waitForWake=()=>closed||wakePending?Promise.resolve():new Promise(resolve=>{const timer=setTimeout(()=>{wakeResolve=null;resolve();},5000);wakeResolve=()=>{clearTimeout(timer);wakeResolve=null;resolve();};});
         const waitForDrain=()=>new Promise(resolve=>{
           let settled=false;
           const finish=()=>{if(settled)return;settled=true;clearTimeout(timer);res.removeListener("drain",finish);res.removeListener("close",finish);resolve(!closed&&!res.destroyed);};
@@ -290,6 +293,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           while(!closed&&!res.destroyed){
             if(Date.now()-lastHeartbeatAt>=15000){if(!res.write(": heartbeat\n\n")&&!(await waitForDrain())){closed=true;break;}lastHeartbeatAt=Date.now();}
             let batch;
+            wakePending=false;
             try{batch=await taskEventOutbox.replay({projectId,conversationId,afterCursor:cursor,limit:100});}
             catch{closed=true;break;}
             if(batch.length){if(!(await streamBatch(batch))){closed=true;break;}continue;}
