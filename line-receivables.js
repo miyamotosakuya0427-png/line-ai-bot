@@ -4,7 +4,7 @@
 // invoices. A payment is entered for an invoice chosen from the unpaid list.
 // Nothing is saved until the sender confirms it.
 const crypto = require("node:crypto");
-const { callJarvis, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
 const { createTurns, SUPERSEDED } = require("./draft-turns");
 const { japanDate, YEAR_RULE, futureMark, parseDay, parseAmount } = require("./draft-dates");
 const { amounts } = require("./line-finance");
@@ -194,7 +194,7 @@ async function savePayment(draft, userId) {
   if (status === 403) return ADMIN_ONLY;
   if (!result) {
     // The payment ID stays the same, so trying again cannot save it twice.
-    return { text: "入金の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。二重には登録されません。", choices: ["入金を登録", "入金をやめる"] };
+    return notConfirmed("入金の登録", status, ["入金を登録", "入金をやめる"]);
   }
   if (drafts.get(key) === draft) drafts.delete(key);
   if (result.reason === "unrepaired") {
@@ -215,7 +215,7 @@ async function saveInvoice(draft, userId) {
   const { status, result } = await callJarvis("/v1/line-bot/invoices", { ...draft.entry, lineUserId: userId });
   if (status === 403) return ADMIN_ONLY;
   if (!result) {
-    return { text: "請求の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。二重には登録されません。", choices: ["請求を登録", "請求をやめる"] };
+    return notConfirmed("請求の登録", status, ["請求を登録", "請求をやめる"]);
   }
   if (drafts.get(key) === draft) drafts.delete(key);
   if (!result.saved) return { text: "同じ請求書番号が登録済みのため、登録しませんでした。番号を確認して送り直してください。" };

@@ -48,9 +48,21 @@ async function wakeJarvis() {
   }
 }
 
+// The answer when an entry was not confirmed. The entry keeps its ID, so trying again cannot
+// save it twice. Status 400 means that the spreadsheet refused it, and only trying again
+// does not help then: usually a sheet has other headers than expected.
+function notConfirmed(name, status, choices, button = "登録") {
+  return status === 400
+    ? {
+      text: `${name}を、スプレッドシートが受け付けませんでした。シートの見出しが違う可能性があります。\n\n管理者が「接続確認」と送ると、直す場所が分かります。直した後に、もう一度${button}を押してください。二重には登録されません。`,
+      choices: ["接続確認", ...choices]
+    }
+    : { text: `${name}を確認できませんでした。少し待ってから、もう一度${button}を押してください。二重には登録されません。`, choices };
+}
+
 // Called for every message, so that JARVIS is awake by the time an entry is confirmed.
 function wakeIfIdle() {
   if (Date.now() - lastContact >= IDLE_MS) void wakeJarvis();
 }
 
-module.exports = { callJarvis, wakeJarvis, wakeIfIdle, isConfigured };
+module.exports = { callJarvis, notConfirmed, wakeJarvis, wakeIfIdle, isConfigured };

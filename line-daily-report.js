@@ -5,7 +5,7 @@
 // and JARVIS checks that the sender is a linked employee. Senders can also
 // correct or cancel their own reports, and administrators everyone's; the old contents are kept in a history sheet.
 const crypto = require("node:crypto");
-const { callJarvis, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
 const { createTurns, SUPERSEDED } = require("./draft-turns");
 const { YEAR_RULE, futureMark } = require("./draft-dates");
 
@@ -119,10 +119,7 @@ async function save(draft, userId) {
     return { text: "日報を登録できませんでした。LINEと従業員の連携が必要です。管理者に確認してください。" };
   }
   // The report ID stays the same, so trying again cannot save it twice.
-  return {
-    text: "日報の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。二重には登録されません。",
-    choices: [SAVE, CANCEL]
-  };
+  return notConfirmed("日報の登録", status, [SAVE, CANCEL]);
 }
 
 // Returns { reports } or, when they cannot be read, { problem } to show the sender.
@@ -234,10 +231,7 @@ async function saveChange(draft, userId) {
   if (status === 403) return { text: "変更できませんでした。LINEと従業員の連携が必要です。管理者に確認してください。" };
   if (!result) {
     // The change ID stays the same, so trying again cannot apply it twice.
-    return {
-      text: "変更を確認できませんでした。少し待ってから、もう一度確定を押してください。",
-      choices: [CONFIRM[operation], CANCEL]
-    };
+    return notConfirmed("変更", status, [CONFIRM[operation], CANCEL], "確定");
   }
   if (drafts.get(userId) === draft) drafts.delete(userId);
   if (!result.found) return { text: "日報が見つかりません。「日報一覧」で確認してください。" };
