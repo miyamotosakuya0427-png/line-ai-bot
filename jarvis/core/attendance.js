@@ -97,4 +97,4 @@ async function listMissingReports({ input, callSheets }) {
   return { ok: true, date: input.date, expected: expected.size, missing: missing.map(([, name]) => name) };
 }
 
-module.exports = { readMonthlyAttendance, listMissingReports, summarizeAttendance };
+module.exports = { workingTime, readMonthlyAttendance, listMissingReports, summarizeAttendance };

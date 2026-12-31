@@ -94,4 +94,4 @@ async function handleCommand(message, userId, now = Date.now()) {
   };
 }
 
-module.exports = { handles, handleCommand, PERIOD, toMonth, hours };
+module.exports = { handles, handleCommand, PERIOD, toMonth, hours, yen };
