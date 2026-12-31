@@ -31,7 +31,8 @@ function divide(amount, weights) {
   });
 }
 
-function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES }) {
+// An empty month means the whole period.
+function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employeeRows, maxSites = MAX_SITES, budgets = [] }) {
   const { records, sales, expenses, siteLabel } = readFinancialRecords({ salesRows, expenseRows, includeSiteNames: true });
   const rates = readDayRates(employeeRows);
   const sites = new Map();
@@ -61,6 +62,10 @@ function calculateSiteProfit({ month, salesRows, expenseRows, reportRows, employ
     const written = Math.max(...day.map((report) => Number.isFinite(report.workerCount) ? report.workerCount : 0));
     peopleWithoutReport += Math.max(0, written - new Set(day.map((report) => report.employeeId)).size);
   }
+
+  // The latest budget for a site is the one in force.
+  const budgetBySite = new Map(budgets.map((budget) => [siteLabel({ id: "", name: budget.siteName }), budget.amountYen]));
+  for (const name of budgetBySite.keys()) site(name).budgetYen = budgetBySite.get(name);
 
   const list = [...sites.values()].map((item) => ({ ...item, profitYen: item.salesYen - item.expenseYen - item.laborYen }))
     .sort((a, b) => b.salesYen - a.salesYen || a.profitYen - b.profitYen);

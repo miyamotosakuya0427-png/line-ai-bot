@@ -50,6 +50,7 @@ function doPost(e) {
     if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
     if (data.action === "appendInvoice") return appendInvoice(ss, data);
     if (data.action === "recordPayment") return recordPayment(ss, data);
+    if (data.action === "appendBudget") return appendBudget(ss, data);
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
     if (data.action === "reviewExpenseRequest") return reviewExpenseRequest(ss, data);
@@ -556,6 +557,26 @@ function recordPayment(ss, data) {
     });
     audit("成功");
     return output({ ok: true, saved: true, outstandingYen: outstanding - amount });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const BUDGET_SHEET = "17 現場予算";
+const BUDGET_HEADERS = ["予算ID", "登録日時", "現場名", "予算（税抜）", "登録者LINEユーザーID"];
+
+/** 現場の予算を1件追記する(管理者のみ)。変更も追記し、いちばん下の行を今の予算とする。0円は取消。 */
+function appendBudget(ss, data) {
+  const row = data.row;
+  if (!isFinancialRow(row, BUDGET_HEADERS) || !String(row[2]).trim() || !Number.isSafeInteger(row[3]) || row[3] < 0) {
+    return output({ ok: false, error: "Invalid budget" });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (!isActiveAdmin(ss, String(row[4]))) return output({ ok: false, error: "Administrator authorization required" });
+    appendRowOnce(openSheet(ss, BUDGET_SHEET, BUDGET_HEADERS), row);
+    return output({ ok: true, saved: true });
   } finally {
     lock.releaseLock();
   }
