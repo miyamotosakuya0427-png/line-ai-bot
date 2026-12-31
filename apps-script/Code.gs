@@ -298,21 +298,50 @@ const DAILY_REPORT_KEYS = [
 const DAILY_REPORT_HISTORY_SHEET = "16 日報変更履歴";
 const DAILY_REPORT_HISTORY_HEADERS = ["変更ID", "変更日時", "操作者LINEユーザーID", "操作"].concat(DAILY_REPORT_HEADERS);
 
-/** 本人の日報を新しい順に5件まで返す。本人確認はJARVISが行う。 */
+const DAILY_REPORT_PAGE = 5;
+
+/**
+ * 日報を作業日の新しい順に5件ずつ返す。employeeIdがあれば本人の分、なければ全員分(管理者のみ)。
+ * reportId・期間・キーワード(氏名か現場名)で絞り込める。
+ */
 function listDailyReports(ss, data) {
   const employeeId = String(data.employeeId || "").trim();
-  if (!employeeId) return output({ ok: false, error: "Invalid employee ID" });
+  if (!employeeId && !isActiveAdmin(ss, String(data.adminLineUserId || ""))) {
+    return output({ ok: false, error: "Administrator authorization required" });
+  }
   const sheet = ss.getSheetByName(DAILY_REPORT_SHEET);
-  if (!sheet || sheet.getLastRow() < 2) return output({ ok: true, reports: [] });
+  if (!sheet || sheet.getLastRow() < 2) return output({ ok: true, total: 0, reports: [] });
   if (!headersMatch(sheet, DAILY_REPORT_HEADERS)) return output({ ok: false, error: "Daily report sheet headers do not match" });
-  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, DAILY_REPORT_HEADERS.length).getDisplayValues();
-  return output({ ok: true, reports: rows.filter(row => row[3].trim() === employeeId).reverse().slice(0, 5)
-    .map(row => Object.fromEntries(DAILY_REPORT_KEYS.map((key, i) => [key, row[i]]))) });
+  const range = sheet.getDataRange();
+  const values = range.getValues();
+  const plain = text => String(text).normalize("NFKC").replace(/\s/g, "").toLowerCase();
+  const keyword = plain(data.keyword || "");
+  const found = range.getDisplayValues()
+    .map((row, i) => ({ row: row.slice(0, DAILY_REPORT_HEADERS.length), position: i, date: isoDate(ss, values[i][2]) }))
+    .filter(({ row, position, date }) => position > 0 && row.some(cell => cell.trim()) &&
+      (!employeeId || row[3].trim() === employeeId) &&
+      (!data.reportId || row[0] === String(data.reportId)) &&
+      (!data.from || (date && date >= data.from && date <= data.to)) &&
+      (!keyword || plain(row[4]).includes(keyword) || plain(row[5]).includes(keyword)))
+    .sort((a, b) => a.date === b.date ? b.position - a.position : a.date < b.date ? 1 : -1);
+  const offset = Math.max(0, Number(data.offset) || 0);
+  return output({ ok: true, total: found.length, reports: found.slice(offset, offset + DAILY_REPORT_PAGE).map(({ row, date }) =>
+    Object.assign(Object.fromEntries(DAILY_REPORT_KEYS.map((key, i) => [key, row[i]])), { workDate: date, version: rowVersion(row) })
+  ) });
+}
+
+/** 表示中の内容が変わったかを見分けるための短い値。 */
+function rowVersion(row) {
+  const text = JSON.stringify(row);
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+  return text.length + ":" + hash;
 }
 
 /**
- * 本人の日報を訂正・取消する。変更前の行を必ず履歴シートに残してから「03 日報」を変更する。
- * 同じ変更IDの再送では履歴を増やさない。
+ * 日報を訂正・取消する。employeeIdがあれば本人の日報だけ、なければ全員分(管理者のみ)。
+ * 変更前の行を必ず履歴シートに残してから「03 日報」を変更する。
+ * 同じ変更IDの再送では履歴を増やさない。versionが今の内容と違えば、別の人が変えたとみなして変更しない。
  */
 function changeDailyReport(ss, data) {
   const changeId = String(data.changeId || "");
@@ -321,13 +350,15 @@ function changeDailyReport(ss, data) {
   const lineUserId = String(data.lineUserId || "");
   const cancel = data.operation === "cancel";
   const changes = data.report || {};
-  if (!changeId || !reportId || !employeeId || !lineUserId || !["correct", "cancel"].includes(data.operation) ||
+  const isOwner = id => !employeeId || String(id).trim() === employeeId;
+  if (!changeId || !reportId || !lineUserId || !["correct", "cancel"].includes(data.operation) ||
       (!cancel && ["workDate", "siteName", "workDetails", "startTime", "endTime"].some(key => !String(changes[key] || "").trim()))) {
     return output({ ok: false, error: "Invalid daily report change" });
   }
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
+    if (!employeeId && !isActiveAdmin(ss, lineUserId)) return output({ ok: false, error: "Administrator authorization required" });
     const sheet = ss.getSheetByName(DAILY_REPORT_SHEET);
     if (!sheet) return output({ ok: true, found: false });
     if (!headersMatch(sheet, DAILY_REPORT_HEADERS)) return output({ ok: false, error: "Daily report sheet headers do not match" });
@@ -337,21 +368,23 @@ function changeDailyReport(ss, data) {
     }
     const past = history ? history.getDataRange().getValues().slice(1).filter(row => String(row[4]) === reportId) : [];
     const rows = sheet.getDataRange().getValues();
-    const index = rows.findIndex((row, i) => i > 0 && String(row[0]) === reportId && String(row[3]).trim() === employeeId);
+    const index = rows.findIndex((row, i) => i > 0 && String(row[0]) === reportId && isOwner(row[3]));
     if (index < 0) {
-      const cancelled = past.some(row => String(row[3]) === "取消" && String(row[7]).trim() === employeeId);
+      const cancelled = past.some(row => String(row[3]) === "取消" && isOwner(row[7]));
       return output(cancelled ? { ok: true, found: true, changed: false, cancelled: true } : { ok: true, found: false });
     }
     // 後から別の変更が入っている場合、古い変更の再送で上書きしない。
     const position = past.findIndex(row => String(row[0]) === changeId);
     if (position >= 0 && position !== past.length - 1) return output({ ok: true, found: true, changed: false, cancelled: false });
 
+    // 時刻などが別の表示に変わらないよう、見えているままの値を残す。
+    const before = sheet.getRange(index + 1, 1, 1, DAILY_REPORT_HEADERS.length).getDisplayValues()[0];
+    if (position < 0 && data.version !== rowVersion(before)) return output({ ok: true, found: true, changed: false, cancelled: false });
+
     if (!history) {
       history = ss.insertSheet(DAILY_REPORT_HISTORY_SHEET);
       history.getRange(1, 1, 1, DAILY_REPORT_HISTORY_HEADERS.length).setValues([DAILY_REPORT_HISTORY_HEADERS]);
     }
-    // 時刻などが別の表示に変わらないよう、見えているままの値を残す。
-    const before = sheet.getRange(index + 1, 1, 1, DAILY_REPORT_HEADERS.length).getDisplayValues()[0];
     appendRowOnce(history, [changeId, new Date(), lineUserId, cancel ? "取消" : "訂正"].concat(before));
     if (cancel) {
       sheet.deleteRow(index + 1);

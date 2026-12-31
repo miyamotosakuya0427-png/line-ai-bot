@@ -12,7 +12,7 @@ const { commandCenterDashboardPage } = require("./command-center-dashboard");
 const { EMPLOYEE_SHEET, DAILY_REPORT_SHEET, readEmployees, readDailyReports, buildCompanyOverview, filterDailyReports } = require("./core/company-reader");
 const { buildDailyReportAnalytics } = require("./core/company-analytics");
 const { SALES_SHEET, EXPENSE_SHEET, INVOICE_SHEET, PAYMENT_SHEET, readFinancialSheets, readReceivablesSheets } = require("./core/financial-sheet-reader");
-const { saveReport, listOwnReports, changeOwnReport } = require("./core/daily-report-entry");
+const { saveReport, listReports, changeReport } = require("./core/daily-report-entry");
 const { saveLineFinanceEntry, listLineExpenseRequests, reviewLineExpenseRequest, summarizeMonth } = require("./core/line-finance-entry");
 const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
 const { SUBSIDY_SOURCES, PRIORITY_TOPICS, REPORT_FIELDS } = require("./core/subsidy-monitor");
@@ -534,12 +534,12 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!/^U[0-9a-f]{32}$/i.test(d.lineUserId||"")||!/^DR-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(d.reportId||"")) return json(res,400,{ok:false,error:"Invalid LINE Bot request"});
         return await saveDailyReport(res,d,d.lineUserId,d.reportId);
       }
-      // LINE Botからの日報の一覧・訂正・取消: 本人の日報だけが対象。
+      // LINE Botからの日報の一覧・訂正・取消: 管理者は全員分、ほかの従業員は本人の日報だけが対象。
       if (req.method==="POST" && (url.pathname==="/v1/line-bot/daily-reports" || url.pathname==="/v1/line-bot/daily-reports/change")) {
         if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const input=await readJson(req);
-        return json(res,200,await (url.pathname.endsWith("/change")?changeOwnReport:listOwnReports)({input,callSheets}));
+        return json(res,200,await (url.pathname.endsWith("/change")?changeReport:listReports)({input,callSheets}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
       if (req.method==="POST" && ["/v1/line-bot/finance","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary"].includes(url.pathname)) {
