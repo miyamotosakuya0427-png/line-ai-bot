@@ -99,7 +99,7 @@ async function listUnpaid(command, page, userId) {
     { lineUserId: userId, overdueOnly: command === "期限切れ", offset: (page - 1) * PAGE_SIZE });
   if (status === 403) return ADMIN_ONLY;
   if (!Array.isArray(result?.invoices)) return { text: "請求を確認できませんでした。少し待ってから送り直してください。" };
-  const { invoices, total, unpaidCount, unpaidYen, overdueCount, overdueYen, skipped } = result;
+  const { invoices, total, unpaidCount, unpaidYen, overdueCount, overdueYen, skipped, held } = result;
   const lines = invoices.map((invoice, index) => [
     `${index + 1}. ${invoiceTitle(invoice)}`,
     `未入金:${yen(invoice.outstandingYen)}${invoice.receivedYen ? `(請求${yen(invoice.amountYen)})` : ""}`,
@@ -111,7 +111,8 @@ async function listUnpaid(command, page, userId) {
       `未入金:${unpaidCount}件 ${yen(unpaidYen)}`, `うち期限切れ:${overdueCount}件 ${yen(overdueYen)}`, "",
       lines.length ? lines.join("\n\n") : `${command}の請求はありません。`,
       ...(lines.length ? ["", `${page}ページ目(全${total}件)。入金があった請求を選んでください。`] : []),
-      ...(skipped ? ["", `⚠ 日付や金額を読めず、入っていない請求:${skipped}件`] : [])
+      ...(skipped ? ["", `⚠ 日付や金額を読めず、入っていない請求:${skipped}件`] : []),
+      ...(held ? ["", `⚠ 請求IDの重複か、請求金額と「入金済額+未入金額」の違いがあり、合計に入れていない請求:${held}件。「09 請求」シートを確認してください`] : [])
     ].join("\n"),
     // Each button names its invoice, so an old button cannot pay another one.
     choices: [
@@ -129,7 +130,7 @@ async function selectInvoice(invoiceId, userId, now) {
   if (answer.status === 403) return ADMIN_ONLY;
   if (!Array.isArray(answer.result?.invoices)) return { text: "請求を確認できませんでした。少し待ってから送り直してください。" };
   const { invoices } = answer.result;
-  if (!invoices.length) return { text: "この請求は、入金済みか見つかりません。", choices: ["未入金"] };
+  if (!invoices.length) return { text: "この請求は、入金済みか、シートの確認が必要か、見つかりません。", choices: ["未入金"] };
   if (invoices.length > 1) return { text: "同じ請求IDが複数あるため、LINEでは登録できません。スプレッドシートで直してください。" };
   const [invoice] = invoices;
   remember(key, { invoice }, now);
@@ -179,6 +180,9 @@ const PAYMENT_PROBLEMS = {
   unreadable: "請求か入金のシートに読めない金額があります。スプレッドシートで確認してください。",
   changed: "確認している間に、この請求の入金済額が変わりました。もう一度「未入金」から選んでください。",
   mismatch: "この請求は、入金シートの合計が請求シートの入金済額より多くなっています。スプレッドシートで確認してください。",
+  unbalanced: "この請求は、入金済額と未入金額の合計が請求金額と合いません。スプレッドシートで直してください。",
+  duplicatePayment: "同じ入金IDの行が、入金シートに2行以上あります。登録し直さず、スプレッドシートで確認してください。",
+  conflict: "同じ入金IDで、内容の違う入金があります。もう一度「未入金」から選んでください。",
   over: "未入金の金額より多いため、登録しませんでした。"
 };
 
@@ -193,10 +197,15 @@ async function savePayment(draft, userId) {
     return { text: "入金の登録を確認できませんでした。少し待ってから、もう一度登録を押してください。二重には登録されません。", choices: ["入金を登録", "入金をやめる"] };
   }
   if (drafts.get(key) === draft) drafts.delete(key);
+  if (result.reason === "unrepaired") {
+    return { text: "入金は「10 入金」シートに記録しましたが、請求の残高か状態が合っていません。\nもう一度登録せず、「09 請求」シートを確認してください。", choices: ["未入金"] };
+  }
   if (!result.saved) return { text: `入金を登録しませんでした。\n${PAYMENT_PROBLEMS[result.reason] || "内容を確認してください。"}`, choices: ["未入金"] };
+  // A payment sent again may have been followed by others, so the balance in the sheet is shown.
+  const left = result.outstandingYen ?? invoice.outstandingYen - payment.amountYen;
   return {
     text: `入金を登録しました。\n${invoiceTitle(invoice)} ${yen(payment.amountYen)}\n` +
-      (payment.amountYen === invoice.outstandingYen ? "この請求は入金済みになりました。" : `残りの未入金:${yen(invoice.outstandingYen - payment.amountYen)}`),
+      (left === 0 ? "この請求は入金済みになりました。" : `残りの未入金:${yen(left)}`),
     choices: ["未入金"]
   };
 }

@@ -339,11 +339,11 @@ test("Google Sheets list route forwards authenticated request to Apps Script", a
 });
 
 test("Google Sheets routes reject invalid sheet names", async () => {
-  const app = createServer({ token, sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "b".repeat(128) });
+  const app = createServer({ token, ownerToken: "o".repeat(40), sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "b".repeat(128) });
   await new Promise(resolve => app.listen(0, "127.0.0.1", resolve));
   try {
     const response = await fetch(`http://127.0.0.1:${app.address().port}/v1/sheets/read?sheetName=`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${"o".repeat(40)}` }
     });
     assert.equal(response.status, 400);
   } finally {
@@ -944,3 +944,30 @@ test("approval decision fails closed when owner token is not configured", async 
   } finally { await new Promise(resolve=>app.close(resolve)); }
 });
 
+
+test("the general API token cannot read or change a sheet by name, and nobody can append to a managed one", async (t) => {
+  const sent = [];
+  const owner = "o".repeat(40);
+  const app = createServer({
+    token, ownerToken: owner, sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "d".repeat(128),
+    fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return Response.json({ ok: true, rows: [], appended: 1 }); }
+  });
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => app.close(resolve)));
+  const base = `http://127.0.0.1:${app.address().port}/v1/sheets/`;
+  const read = async (sheetName, key) => (await fetch(`${base}read?sheetName=${encodeURIComponent(sheetName)}`, { headers: { Authorization: `Bearer ${key}` } })).status;
+  const append = async (sheetName, key) => (await fetch(`${base}append`, {
+    method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify({ sheetName, rows: [["TEST"]] })
+  })).status;
+  for (const name of ["01 従業員", "09 請求", "13 LINE連携", "メモ"]) {
+    assert.equal(await read(name, token), 403, name);
+    assert.equal(await append(name, token), 403, name);
+  }
+  assert.equal(await read("メモ", "x".repeat(40)), 401);
+  assert.equal(sent.length, 0, "nothing reached the spreadsheet");
+  for (const name of ["13 LINE連携", "09 請求", "０９ 請求", " 16 日報変更履歴"]) assert.equal(await append(name, owner), 403, name);
+  assert.equal(sent.length, 0);
+  assert.equal(await read("09 請求", owner), 200);
+  assert.equal(await append("メモ", owner), 200);
+  assert.deepEqual(sent.map((body) => body.action), ["readRows", "appendRows"]);
+});

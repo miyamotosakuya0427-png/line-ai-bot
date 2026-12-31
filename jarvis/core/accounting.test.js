@@ -75,3 +75,29 @@ test("words that only contain an account's keyword are not mistaken for it", () 
     assert.equal(accountFor(text), account, text);
   }
 });
+
+test("a repeated ID or a wrong amount is held out of the totals and the journal, and listed apart", () => {
+  const accounting = build({
+    sales: [sale("S1", "2026-12-01", 1000, 100), sale("S1", "2026-12-02", 1000, 100), sale("S2", "2026-12-03", 2000, 200), sale("S2X", "2026-12-04", 3000, 300, 5000)],
+    expenses: [expense("E1", "2026-12-05", "弁当と文具", 2000, 180), expense("E2", "2026-12-06", "ガソリン", 500, 50), expense("E2", "2026-12-07", "ガソリン", 500, 50)],
+    payments: [["P1", "2026-12-08", "I1", "", "", "", 10, "振込", "", ""], ["P1", "2026-12-09", "I1", "", "", "", 10, "振込", "", ""]]
+  });
+  const { summary } = accounting;
+  assert.deepEqual(summary.held, { salesNetYen: 5000, salesCount: 3, salesTaxYen: 500, expenseCount: 2, expenseTaxYen: 100, paymentCount: 2 });
+  assert.equal(summary.taxDifferenceYen, 20);
+  assert.deepEqual(summary.accounts, [{ name: "消耗品費", netYen: 2000 }]);
+  assert.equal(summary.review.expenseCount, 1, "a receipt with two rates is only marked");
+  const [journal, heldPart] = buildJournalCsv(accounting).split(/"保留:次の7件/);
+  assert.deepEqual(journal.match(/"(S|E|P)\d\w*","/g), ['"S2","', '"E1","']);
+  assert.match(heldPart, /"S1","IDの重複"[\s\S]*"S2X","金額の不一致"[\s\S]*"P1","IDの重複"/);
+  assert.match(buildReportCsv({ month: "2026-12", profit: null, attendance: null, accounting }), /"保留にした売上[^"]*","",3,"",500/);
+  assert.doesNotMatch(buildJournalCsv(build({ sales: [sale("S1", "2026-12-01", 1000, 100)] })), /保留/);
+  assert.equal(build({ sales: [sale("S1", "2026-12-01", 1000, 100), sale("S1", "2026-11-01", 1000, 100)] }).summary.held.salesCount, 1, "also when the other row is in another month");
+});
+
+test("a blank ID is reported, and an amount that cannot be read is not taken for 0", () => {
+  const { summary } = build({ sales: [sale("", "2026-12-01", 1000, 100), sale("", "2026-12-02", 1000, 100), sale("S3", "2026-12-03", "", 100, 1100), sale("S4", "2026-12-04", 1000, "不明", 1100)] });
+  assert.deepEqual(summary.issueCounts, { "読めない行": 2, "IDなし": 2 });
+  assert.equal(summary.salesTax[0].netYen, 2000);
+  assert.equal(summary.held.salesCount, 0);
+});

@@ -130,12 +130,18 @@ async function showEstimate(previous, userId) {
   if (!result.settings) return { text: SETUP };
   if (result.settings.consumption === "免税") return { text: "消費税が「免税」の設定のため、試算はありません。変わった場合は「税務設定」から登録し直してください。" };
   if (result.settings.consumption === "簡易") return { text: "簡易課税の試算には、まだ対応していません。" };
-  const { start, end, to, salesTaxYen, expenseTaxYen } = result;
+  // A JARVIS that has not been updated yet sends no review.
+  const { start, end, to, salesTaxYen, expenseTaxYen, review = {}, held = {} } = result;
   const lowest = salesTaxYen - expenseTaxYen;
   const warnings = [
     ...(result.unreadableCount ? [`・日付か金額を読めず、入っていない行:${result.unreadableCount}件`] : []),
     ...(result.unknownRateCount ? [`・税率が分からない行:${result.unknownRateCount}件`] : []),
     ...(result.duplicateCount ? [`・重複の可能性がある行:${result.duplicateCount}件`] : []),
+    ...(result.duplicateIdCount ? [`・同じIDが2回以上ある行:${result.duplicateIdCount}件`] : []),
+    ...(result.mismatchCount ? [`・税抜と消費税の合計が税込と違う行:${result.mismatchCount}件`] : []),
+    ...(result.taxMissingCount ? [`・消費税が空欄で、税込と税抜の差から計算した行:${result.taxMissingCount}件`] : []),
+    ...(held.salesCount || held.expenseCount ? [`・IDの重複か金額の不一致で保留にし、上の計算に入れていない消費税:売上${yen(held.salesTaxYen)}(${held.salesCount}件)、経費${yen(held.expenseTaxYen)}(${held.expenseCount}件)。シートを直すと計算に入ります`] : []),
+    ...(review.salesCount || review.expenseCount ? [`・上の消費税のうち要確認の分:売上${yen(review.salesTaxYen)}、経費${yen(review.expenseTaxYen)}`] : []),
     ...(result.zeroRateSalesCount ? [`・消費税0円の売上:${result.zeroRateSalesCount}件。非課税の売上が多いと、引ける経費の消費税が減ります`] : []),
     ...(result.overFullCreditLimit ? ["・課税売上が5億円を超えているため、経費の消費税を全額は引けない可能性があります"] : [])
   ];
@@ -143,6 +149,7 @@ async function showEstimate(previous, userId) {
     text: [
       `${previous ? "前期" : "今期"}の消費税の試算(本則課税)`, `期間:${start}〜${to}${to < end ? `(決算日${end}までの途中)` : ""}`, "",
       `売上の消費税:${yen(salesTaxYen)}`, `経費の消費税:${yen(expenseTaxYen)}`, "",
+      ...(held.salesCount || held.expenseCount ? [`⚠ 保留の${held.salesCount + held.expenseCount}件を除いた、途中の金額です。`, ""] : []),
       "差し引きの目安", `・経費のインボイスが全部ある場合:${yen(lowest)}`, `・1件もない場合:最大${yen(salesTaxYen)}`,
       ...(lowest < 0 ? ["マイナスは、還付になる可能性がある金額です。"] : []),
       ...(warnings.length ? ["", "⚠ 確認してください", ...warnings] : []),

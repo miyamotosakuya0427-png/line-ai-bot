@@ -429,6 +429,9 @@ const FINANCIAL_HEADERS = {
   "05 経費": ["経費ID", "日付", "現場ID", "現場名", "区分", "項目", "支払先", "税抜金額", "消費税", "税込金額", "支払方法", "領収書URL", "備考", "登録日時"]
 };
 
+// 「消費税」の列がない、以前の売上シート。読むことはできるが、登録はできない。
+const OLD_SALES_HEADERS = FINANCIAL_HEADERS["04 売上"].filter(name => name !== "消費税");
+
 function isFinancialRow(row, expected) {
   return Array.isArray(row) && row.length === expected.length && Boolean(String(row[0] || "").trim()) &&
     row.every(value => typeof value === "string" || Number.isFinite(value));
@@ -506,6 +509,7 @@ function appendInvoice(ss, data) {
  * 入金を「10 入金」へ1回だけ追記し、「09 請求」の入金済額・未入金額・状態を更新する(管理者のみ)。
  * receivedYenは操作者が見た入金済額。今の値と違えば、別の入金が入ったとみなして登録しない。
  * 追記後に中断した場合は、同じ入金IDの再送で請求側の更新だけをやり直す。
+ * 同じ入金IDで内容が違うものは、登録も更新もしない。
  */
 function recordPayment(ss, data) {
   const adminLineUserId = String(data.adminLineUserId || "");
@@ -534,13 +538,23 @@ function recordPayment(ss, data) {
     const received = text("入金済額") ? yenAmount(text("入金済額")) : 0;
     const outstanding = text("未入金額") ? yenAmount(text("未入金額")) : yenAmount(text("請求金額")) - received;
 
-    const paid = payments.getDataRange().getDisplayValues().slice(1).filter(row => row[2].trim() === invoiceId);
-    const isResend = paid.some(row => row[0] === paymentId);
-    if (isResend && received !== data.receivedYen) return output({ ok: true, saved: true, duplicate: true });
+    const allPayments = payments.getDataRange().getDisplayValues().slice(1);
+    const paid = allPayments.filter(row => row[2].trim() === invoiceId);
+    const sent = allPayments.filter(row => row[0] === paymentId);
+    if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date ||
+      String(row[7]).trim() !== String(data.method || "").trim())) return refuse("conflict");
+    if (sent.length > 1) return refuse("duplicatePayment");
+    if (sent.length && received !== data.receivedYen) {
+      const paidTotal = paid.reduce((sum, row) => sum + yenAmount(row[6]), 0);
+      completeInvoice(invoices, index + 1, { gross: yenAmount(text("請求金額")), received: received, paidTotal: paidTotal, outstanding: outstanding, status: text("状態") });
+      const left = settledBalance(invoices, index + 1, value => value >= paidTotal);
+      return left === null ? refuse("unrepaired") : output({ ok: true, saved: true, duplicate: true, outstandingYen: left });
+    }
     const otherTotal = paid.filter(row => row[0] !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
     if (![received, outstanding, otherTotal].every(Number.isFinite)) return refuse("unreadable");
     if (received !== data.receivedYen) return refuse("changed");
     if (otherTotal > received) return refuse("mismatch");
+    if (received + outstanding !== yenAmount(text("請求金額"))) return refuse("unbalanced");
     if (amount > outstanding) return refuse("over");
 
     const audit = result => appendAuditEvent(ss, [
@@ -560,11 +574,43 @@ function recordPayment(ss, data) {
       // 途中で中断して一部だけ変わらないよう、1回で書き込む。
       invoices.getRange(index + 1, first, 1, 3).setValues([values]);
     }
-    audit("成功");
-    return output({ ok: true, saved: true, outstandingYen: outstanding - amount });
+    // 数式の欄は書き換えていないので、今回の分だけ正しく増えたかを読み直して確かめる。
+    const left = settledBalance(invoices, index + 1, value => value === received + amount);
+    audit(left === null ? "要確認" : "成功");
+    return left === null ? refuse("unrepaired") : output({ ok: true, saved: true, outstandingYen: left });
   } finally {
     lock.releaseLock();
   }
+}
+
+/** 請求の行を読み直し、金額と状態のつじつまが合えば未入金額を返す。合わなければnull。 */
+function settledBalance(invoices, rowNumber, isExpectedReceived) {
+  SpreadsheetApp.flush();
+  const row = invoices.getRange(rowNumber, 1, 1, INVOICE_HEADERS.length).getDisplayValues()[0];
+  const text = name => String(row[INVOICE_HEADERS.indexOf(name)]).trim();
+  const received = yenAmount(text("入金済額"));
+  const left = yenAmount(text("請求金額")) - received;
+  const shown = text("未入金額") ? yenAmount(text("未入金額")) : left;
+  return isExpectedReceived(received) && left >= 0 && shown === left && !isStaleStatus(text("状態"), left) ? left : null;
+}
+
+/** 状態が残高と合わないか。手で書いた別の言葉は、そのままでよい。 */
+function isStaleStatus(status, left) {
+  return ["", "未入金", "一部入金", "入金済"].includes(status) && status !== (left === 0 ? "入金済" : "一部入金");
+}
+
+/**
+ * 入金済額が数式のシートで、入金の追記後に中断すると、未入金額と状態だけが古いまま残る。
+ * 入金済額が入金シートの合計と一致するときだけ、残りの欄を合わせる。数式の欄は書き換えない。
+ */
+function completeInvoice(invoices, rowNumber, now) {
+  const left = now.gross - now.received;
+  if (!Number.isFinite(left) || left < 0 || now.received !== now.paidTotal) return;
+  const status = left === 0 ? "入金済" : "一部入金";
+  if (now.outstanding === left && !isStaleStatus(now.status, left)) return;
+  const first = INVOICE_HEADERS.indexOf("未入金額") + 1;
+  const formulas = invoices.getRange(rowNumber, first, 1, 2).getFormulas()[0];
+  [left, status].forEach((value, i) => { if (!formulas[i]) invoices.getRange(rowNumber, first + i).setValue(value); });
 }
 
 const BUDGET_SHEET = "17 現場予算";
@@ -757,7 +803,8 @@ function yenAmount(value) {
 }
 
 function summarizeMoney(ss, month, sheetName, netHeader, grossHeader, addSite) {
-  const records = readRecords(ss, sheetName, FINANCIAL_HEADERS[sheetName]);
+  const records = readRecords(ss, sheetName, FINANCIAL_HEADERS[sheetName]) ||
+    (sheetName === "04 売上" ? readRecords(ss, sheetName, OLD_SALES_HEADERS) : null);
   if (!records) return null;
   const total = { count: 0, net: 0, gross: 0, skipped: 0 };
   records.forEach(record => {
@@ -879,6 +926,55 @@ function registerOneEmployees() {
   } finally {
     lock.releaseLock();
   }
+}
+
+/*
+ * 「消費税」の列がない売上シートに、列を足す。Apps Scriptの画面から手動で実行する。外部からは呼び出せない。
+ * 先にシートの控えを作り、今ある値は変えない。消費税は空欄のままにするので、人が確認して記入する。
+ */
+
+/** 列を足す必要があるかを確認する。シートは変更しない。 */
+function previewSalesTaxColumn() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID"));
+  const text = { done: "「消費税」の列はあります。変更は不要です。", add: "「消費税」の列がありません。addSalesTaxColumn で追加できます。",
+    finish: "前回の追加が途中で止まっています。addSalesTaxColumn で見出しを入れて完了できます。" }[planSalesTaxColumn(ss)];
+  Logger.log(text);
+  return text;
+}
+
+/** 控えを作ってから、「税抜売上」の右に「消費税」の列を足す。何度実行しても、列は1つだけになる。 */
+function addSalesTaxColumn() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID"));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const plan = planSalesTaxColumn(ss);
+    if (plan !== "done") {
+      const sheet = ss.getSheetByName("04 売上");
+      const column = FINANCIAL_HEADERS["04 売上"].indexOf("消費税") + 1;
+      if (plan === "add") {
+        sheet.copyTo(ss).setName("売上の控え " + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), "yyyyMMdd-HHmmss"));
+        const before = sheet.getDataRange().getDisplayValues();
+        sheet.insertColumnAfter(column - 1);
+        const after = sheet.getDataRange().getDisplayValues().map(row => row.filter((_, i) => i !== column - 1));
+        if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error("列を足した後の内容が、足す前と違います。「売上の控え」シートと比べてください。");
+      }
+      sheet.getRange(1, column).setValue("消費税");
+    }
+    return previewSalesTaxColumn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function planSalesTaxColumn(ss) {
+  const sheet = ss.getSheetByName("04 売上");
+  if (!sheet) throw new Error("「04 売上」シートがありません。");
+  const expected = FINANCIAL_HEADERS["04 売上"];
+  if (headersMatch(sheet, expected)) return "done";
+  if (headersMatch(sheet, OLD_SALES_HEADERS)) return "add";
+  if (headersMatch(sheet, expected.map(name => name === "消費税" ? "" : name))) return "finish";
+  throw new Error("「04 売上」の見出しが想定と異なるため、変更しません。");
 }
 
 /*

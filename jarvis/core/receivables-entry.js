@@ -1,6 +1,6 @@
 "use strict";
 // Invoices and payments sent from the LINE bot, for administrators only.
-const { INVOICE_SHEET, INVOICE_HEADERS, parseDate, parseYen } = require("./financial-sheet-reader");
+const { INVOICE_SHEET, INVOICE_HEADERS, isSoundInvoice, parseDate, parseYen } = require("./financial-sheet-reader");
 const { readAllRows } = require("./sheet-rows");
 const { requireLink, requireAdmin, splitTax } = require("./line-finance-entry");
 
@@ -44,11 +44,12 @@ async function saveInvoice({ input, callSheets }) {
 }
 
 // The rules match readReceivablesSheets, but one unreadable row is counted, not fatal.
+// Rows that share an invoice ID, or whose balance does not add up, are held back from the totals.
 function readInvoices(rows) {
   const header = (rows[0] || []).slice(0, INVOICE_HEADERS.length).map((value) => String(value).trim());
   if (JSON.stringify(header) !== JSON.stringify(INVOICE_HEADERS)) throw fail(503, "請求シートの見出しを確認してください");
   const filled = rows.slice(1).filter((row) => row.some((value) => String(value ?? "").trim()));
-  const invoices = [];
+  const readable = [];
   for (const row of filled) {
     const text = (name) => String(row[INVOICE_HEADERS.indexOf(name)] ?? "").trim();
     const amountYen = parseYen(text("請求金額"));
@@ -56,12 +57,19 @@ function readInvoices(rows) {
     const outstandingYen = text("未入金額") ? parseYen(text("未入金額")) : amountYen - receivedYen;
     const dueDate = text("支払期限") ? parseDate(text("支払期限")) : "";
     if (!text("請求ID") || amountYen === null || receivedYen === null || outstandingYen === null || outstandingYen < 0 || dueDate === null) continue;
-    invoices.push({
+    readable.push({
       invoiceId: text("請求ID"), invoiceNumber: text("請求書番号"), siteName: text("現場名"), partner: text("得意先"),
       dueDate, amountYen, receivedYen, outstandingYen
     });
   }
-  return { invoices, skipped: filled.length - invoices.length };
+  const idCount = new Map();
+  // An unreadable row may still repeat the ID of a readable one.
+  for (const row of filled) {
+    const id = String(row[INVOICE_HEADERS.indexOf("請求ID")] ?? "").trim();
+    idCount.set(id, (idCount.get(id) || 0) + 1);
+  }
+  const invoices = readable.filter((invoice) => isSoundInvoice(invoice, idCount.get(invoice.invoiceId)));
+  return { invoices, skipped: filled.length - readable.length, held: readable.length - invoices.length };
 }
 
 async function listUnpaidInvoices({ input, callSheets, now = () => new Date() }) {
@@ -71,9 +79,9 @@ async function listUnpaidInvoices({ input, callSheets, now = () => new Date() })
   requireAdmin(await requireLink(input.lineUserId, callSheets));
   const today = now().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
   const { sheets } = await callSheets("listSheets");
-  const { invoices, skipped } = sheets.includes(INVOICE_SHEET)
+  const { invoices, skipped, held } = sheets.includes(INVOICE_SHEET)
     ? readInvoices(await readAllRows((range) => callSheets("readRows", range), INVOICE_SHEET))
-    : { invoices: [], skipped: 0 };
+    : { invoices: [], skipped: 0, held: 0 };
   const unpaid = invoices.filter((invoice) => invoice.outstandingYen > 0)
     .map((invoice) => ({ ...invoice, overdue: Boolean(invoice.dueDate) && invoice.dueDate < today }));
   const overdue = unpaid.filter((invoice) => invoice.overdue);
@@ -83,7 +91,7 @@ async function listUnpaidInvoices({ input, callSheets, now = () => new Date() })
   const sum = (list) => list.reduce((total, invoice) => total + invoice.outstandingYen, 0);
   return {
     ok: true, total: found.length, unpaidCount: unpaid.length, unpaidYen: sum(unpaid),
-    overdueCount: overdue.length, overdueYen: sum(overdue), skipped,
+    overdueCount: overdue.length, overdueYen: sum(overdue), skipped, held,
     invoices: found.slice(offset, offset + PAGE_SIZE)
   };
 }

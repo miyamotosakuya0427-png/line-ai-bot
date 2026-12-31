@@ -83,7 +83,7 @@ function listDeadlines({ fiscalEnd, consumption, withholding }, today) {
   }
   if (withholding === "毎月") {
     const month = Number(today.slice(5, 7));
-    for (const next of [0, 1]) {
+    for (let next = 0; next <= 12; next++) {
       const due = dayIn(year, month + next, 10);
       const paid = dayIn(year, month + next - 1, 1);
       add(due, "源泉所得税の納付", `${Number(paid.slice(0, 4))}年${Number(paid.slice(5, 7))}月に支払った分`);
@@ -139,10 +139,13 @@ async function estimateConsumptionTax({ input, callSheets, now = () => new Date(
   return {
     ok: true, settings, start, end, to,
     salesTaxYen: sum(summary.salesTax, "taxYen"), expenseTaxYen: sum(summary.expenseTax, "taxYen"),
-    overFullCreditLimit: sum(taxable, "netYen") > FULL_CREDIT_LIMIT_YEN,
+    // Sales that are held back may still count, so the warning includes them.
+    overFullCreditLimit: sum(taxable, "netYen") + summary.held.salesNetYen > FULL_CREDIT_LIMIT_YEN,
     zeroRateSalesCount: summary.salesTax.find((line) => line.rate === 0)?.count || 0,
     unreadableCount: summary.issueCounts["読めない行"] || 0, unknownRateCount: summary.issueCounts["税率が不明"] || 0,
-    duplicateCount: summary.issueCounts["重複の可能性"] || 0
+    duplicateCount: summary.issueCounts["重複の可能性"] || 0, duplicateIdCount: summary.issueCounts["IDの重複"] || 0,
+    mismatchCount: summary.issueCounts["金額の不一致"] || 0, taxMissingCount: summary.issueCounts["消費税の記入なし"] || 0,
+    review: summary.review, held: summary.held
   };
 }
 

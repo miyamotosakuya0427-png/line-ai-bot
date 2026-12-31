@@ -77,17 +77,23 @@ async function listBudgets(page, userId) {
   const { status, result } = await callJarvis("/v1/line-bot/budgets/list", { lineUserId: userId, offset: (page - 1) * PAGE_SIZE });
   if (status === 403) return ADMIN_ONLY;
   if (!Array.isArray(result?.sites)) return { text: "予算を確認できませんでした。少し待ってから送り直してください。" };
-  const { sites, total, overCount, skipped, daysWithoutRate, peopleWithoutReport } = result;
+  const { sites, total, overCount, unknownCount, skipped, daysWithoutRate, peopleWithoutReport } = result;
   if (!sites.length) return { text: page > 1 ? "このページに予算はありません。" : `登録済みの予算はありません。\n\n${HELP}` };
   const lines = sites.map((site) => {
     const left = site.budgetYen - site.usedYen;
+    if (site.ambiguous) {
+      return [
+        `・${site.name}${left < 0 ? " ⚠予算超過" : " ⚠算定保留"}`, ` 予算${yen(site.budgetYen)}`, ` 分かっている分:経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`,
+        left < 0 ? ` 少なくとも${yen(-left)}の超過` : " 残りと割合は計算できません",
+        " ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"
+      ].join("\n");
+    }
     // Rounded down, so that 100% is not shown before the budget is used up.
     const percent = Math.floor(site.usedYen / site.budgetYen * 100);
     const mark = left < 0 ? " ⚠予算超過" : percent >= WARNING_PERCENT ? " ⚠残りわずか" : "";
     return [
       `・${site.name}${mark}`, ` 予算${yen(site.budgetYen)}のうち${yen(site.usedYen)}(${percent}%)`,
-      ` 経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`, left < 0 ? ` ${yen(-left)}の超過` : ` 残り${yen(left)}`,
-      ...(site.ambiguous ? [" ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"] : [])
+      ` 経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`, left < 0 ? ` ${yen(-left)}の超過` : ` 残り${yen(left)}`
     ].join("\n");
   });
   const skippedText = [["予算", skipped.budgets], ["経費", skipped.expenses], ["日報", skipped.reports]]
@@ -98,7 +104,7 @@ async function listBudgets(page, userId) {
     ...(skippedText ? [`・日付や数字を読めず、入っていないもの:${skippedText}`] : [])
   ];
   return {
-    text: [`現場の予算(税抜):${total}件${overCount ? `、うち超過${overCount}件` : ""}`, "", lines.join("\n\n"),
+    text: [`現場の予算(税抜):${total}件${overCount ? `、うち超過${overCount}件` : ""}${unknownCount ? `、算定保留${unknownCount}件` : ""}`, "", lines.join("\n\n"),
       ...(warnings.length ? ["", "⚠ 会社全体で確認してください", ...warnings] : []),
       "", "これまでの経費と人件費の合計です。未払いや未登録の費用は入っていません。"].join("\n"),
     choices: [

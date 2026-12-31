@@ -35,6 +35,14 @@ test("the coming year's deadlines are listed, moved from weekends", () => {
 
 test("monthly withholding tax and exemption from consumption tax", () => {
   const list = listDeadlines({ fiscalEnd: "03-31", consumption: "免税", withholding: "毎月" }, "2026-12-11");
-  assert.deepEqual(list.filter(({ name }) => name.startsWith("源泉")).map(({ date, detail }) => [date, detail]), [["2027-01-11", "2026年12月に支払った分"]]);
+  assert.deepEqual(list.filter(({ name }) => name.startsWith("源泉")).map(({ date, detail }) => [date, detail]), [
+    ["2027-01-11", "2026年12月に支払った分"], ["2027-02-10", "2027年1月に支払った分"], ["2027-03-10", "2027年2月に支払った分"],
+    ["2027-04-12", "2027年3月に支払った分"], ["2027-05-10", "2027年4月に支払った分"], ["2027-06-10", "2027年5月に支払った分"],
+    ["2027-07-12", "2027年6月に支払った分"], ["2027-08-10", "2027年7月に支払った分"], ["2027-09-10", "2027年8月に支払った分"],
+    ["2027-10-11", "2027年9月に支払った分"], ["2027-11-10", "2027年10月に支払った分"], ["2027-12-10", "2027年11月に支払った分"]
+  ]);
+  // On the day itself, this month's date and the one a year later are both listed.
+  const onTheDay = listDeadlines({ fiscalEnd: "03-31", consumption: "免税", withholding: "毎月" }, "2026-12-10").filter(({ name }) => name.startsWith("源泉"));
+  assert.deepEqual([onTheDay.length, onTheDay[0].date, onTheDay.at(-1).date], [13, "2026-12-10", "2027-12-10"]);
   assert.equal(list.some(({ name }) => name.startsWith("消費税")), false);
 });
