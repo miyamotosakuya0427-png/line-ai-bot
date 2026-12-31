@@ -256,6 +256,32 @@ test("a daily report is drafted, confirmed and sent to JARVIS as the signed-in s
   assert.equal(bot.asked.length, 1);
 });
 
+test("a slow earlier report cannot replace a newer message from the same sender", async (t) => {
+  let finishFirst;
+  let saves = 0;
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: (question) => question.includes("A邸")
+      ? new Promise((resolve) => {
+        finishFirst = () => resolve(Response.json({ output_text: JSON.stringify(REPORT) }));
+      })
+      : Response.json({ output_text: JSON.stringify({ ...REPORT, siteName: null }) }),
+    jarvis: () => {
+      saves += 1;
+      return Response.json({ ok: true, saved: true }, { status: 201 });
+    }
+  });
+  await bot.send(textEvent("U-order", "日報 今日 A邸 8時〜17時 配管"));
+  await bot.send(textEvent("U-order", "日報 今日 8時〜17時 配管"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  finishFirst();
+  await bot.waitForReplies(2);
+  await bot.send(textEvent("U-order", "日報を登録"));
+  await bot.waitForReplies(3);
+  assert.match(bot.replies[2].text, /登録待ちの日報はありません/);
+  assert.equal(saves, 0);
+});
+
 test("report messages are ordinary questions in groups and when JARVIS is not configured", async (t) => {
   const bot = await startBot(t, { env: REPORT_ENV });
   await bot.send(textEvent("U-worker", "日報 group", {

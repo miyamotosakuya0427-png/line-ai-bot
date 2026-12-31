@@ -15,7 +15,7 @@ function initGlitchTip({ env = process.env, sdk } = {}) {
       if (event.request) {
         if (event.request.headers && typeof event.request.headers === "object") {
           for (const key of Object.keys(event.request.headers)) {
-            if (/^(authorization|cookie|set-cookie|x-api-key)$/i.test(key)) {
+            if (/authorization|cookie|token|secret|api-key|signature/i.test(key)) {
               delete event.request.headers[key];
             }
           }

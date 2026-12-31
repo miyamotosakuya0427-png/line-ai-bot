@@ -16,6 +16,7 @@ const DEFAULT_USER_DAILY_LIMIT = 50;
 const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
 const pendingWork = new Set();
+const senderQueues = new Map();
 const usage = { day: "", total: 0, bySender: new Map() };
 
 function verifySignature(body, signature, secret = process.env.LINE_CHANNEL_SECRET) {
@@ -248,9 +249,24 @@ async function processEvent(event) {
   }
 }
 
+// A sender's form messages run in the order received, so a slow AI answer to an
+// earlier one cannot bring back a draft that a later one replaced or cancelled.
+function processInOrder(event) {
+  const message = event?.message?.type === "text" ? String(event.message.text || "").trim() : "";
+  if (!chatForms.some((item) => item.handles(message, event?.source))) return processEvent(event);
+  const sender = event.source.userId;
+  const work = (senderQueues.get(sender) || Promise.resolve())
+    .then(() => processEvent(event))
+    .finally(() => {
+      if (senderQueues.get(sender) === work) senderQueues.delete(sender);
+    });
+  senderQueues.set(sender, work);
+  return work;
+}
+
 // Reply tokens expire quickly, so one slow answer must not hold up other senders.
 async function processEvents(events) {
-  await Promise.all(events.map(processEvent));
+  await Promise.all(events.map(processInOrder));
 }
 
 function createServer() {
