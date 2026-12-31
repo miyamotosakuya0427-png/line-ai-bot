@@ -73,12 +73,14 @@ test("confirmed entries fill the approved columns and are readable by the financ
   assert.match(JSON.stringify(report), /6182/);
 });
 
-test("staff and administrators awaiting approval cannot save", async (t) => {
+test("staff cannot save sales, and administrators awaiting approval cannot save anything", async (t) => {
   const { writes } = await start(t);
   for (const user of [STAFF, PENDING_ADMIN]) {
-    await draft("経費 1", user, EXPENSE);
-    assert.match((await bot.handleCommand("経費を登録", user)).text, /管理者だけ/);
+    await draft("売上 1", user, SALE);
+    assert.match((await bot.handleCommand("売上を登録", user)).text, /管理者だけ/);
   }
+  await draft("経費 1", PENDING_ADMIN, EXPENSE);
+  assert.match((await bot.handleCommand("経費を登録", PENDING_ADMIN)).text, /連携が必要/);
   assert.equal(writes.length, 0);
 });
 

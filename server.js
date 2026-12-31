@@ -113,11 +113,12 @@ async function replyToLINE(replyToken, text, choices = []) {
       messages: [{
         type: "text",
         text: replyText,
+        // A choice is a label, or a label with different text to send.
         ...(choices.length && {
           quickReply: {
-            items: choices.map((label) => ({
+            items: choices.map((choice) => ({
               type: "action",
-              action: { type: "message", label, text: label }
+              action: { type: "message", label: choice.label || choice, text: choice.text || choice }
             }))
           }
         })

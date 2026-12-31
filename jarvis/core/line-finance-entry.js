@@ -1,6 +1,7 @@
 "use strict";
-// Expenses and sales sent from the LINE bot. Only an administrator whose LINE
-// link is active may save them; the amounts are recalculated and checked here.
+// Expenses and sales sent from the LINE bot. An administrator's entry is saved
+// directly. Other linked employees may only request an expense, which reaches
+// the expense sheet once an administrator approves it.
 const { SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate } = require("./financial-sheet-reader");
 
 const LINK_SHEET = "13 LINE連携";
@@ -54,23 +55,65 @@ function buildRow(input, recordedAt) {
   return { sheetName: kind.sheet, row: kind.headers.map((header) => cells[header] ?? "") };
 }
 
-function isActiveAdmin(rows, lineUserId) {
+function activeLink(rows, lineUserId) {
   const header = Array.isArray(rows?.[0]) ? rows[0].map((value) => String(value).trim()) : [];
   const [line, role, status] = ["LINEユーザーID", "権限", "状態"].map((name) => header.indexOf(name));
   if ([line, role, status].some((index) => index < 0)) throw fail(503, "LINE連携シートの見出しを確認してください");
-  return rows.slice(1).some((row) => Array.isArray(row) &&
+  const links = rows.slice(1).filter((row) => Array.isArray(row) &&
     String(row[line] ?? "").trim() === lineUserId &&
-    String(row[role] ?? "").trim() === "管理者" &&
     String(row[status] ?? "").trim() === "有効");
+  if (!links.length) return null;
+  return {
+    isAdmin: links.some((row) => String(row[role] ?? "").trim() === "管理者"),
+    employeeId: String(links[0][3] ?? "").trim(),
+    employeeName: String(links[0][4] ?? "").trim()
+  };
+}
+
+async function requireLink(lineUserId, callSheets) {
+  if (typeof lineUserId !== "string" || !/^U[0-9a-f]{32}$/i.test(lineUserId)) throw fail(400, "Invalid LINE user ID");
+  const { rows } = await callSheets("readRows", { sheetName: LINK_SHEET, startRow: 1, numRows: 100 });
+  const link = activeLink(rows, lineUserId);
+  if (!link) throw fail(403, "有効な従業員LINE連携が必要です");
+  return link;
+}
+
+function requireAdmin(link) {
+  if (!link.isAdmin) throw fail(403, "管理者のLINE連携が必要です");
 }
 
 async function saveLineFinanceEntry({ input, callSheets, now = () => new Date() }) {
-  if (typeof input?.lineUserId !== "string" || !/^U[0-9a-f]{32}$/i.test(input.lineUserId)) throw fail(400, "Invalid LINE user ID");
   const { sheetName, row } = buildRow(input, now().toISOString());
-  const links = await callSheets("readRows", { sheetName: LINK_SHEET, startRow: 1, numRows: 100 });
-  if (!isActiveAdmin(links.rows, input.lineUserId)) throw fail(403, "管理者のLINE連携が必要です");
+  const link = await requireLink(input.lineUserId, callSheets);
+  if (!link.isAdmin && input.kind === "expense") {
+    if (!link.employeeId || !link.employeeName) throw fail(403, "従業員情報を確認できません");
+    const requested = await callSheets("submitExpenseRequest", {
+      row, lineUserId: input.lineUserId, employeeId: link.employeeId, employeeName: link.employeeName
+    });
+    return { ok: true, recordId: input.recordId, saved: requested.saved === true, pending: true };
+  }
+  requireAdmin(link);
   const result = await callSheets("appendFinancialRecord", { sheetName, row });
   return { ok: true, recordId: input.recordId, saved: result.saved === true };
 }
 
-module.exports = { saveLineFinanceEntry, buildRow, splitTax };
+// scope "pending" lists every waiting request and is for administrators only.
+async function listLineExpenseRequests({ input, callSheets }) {
+  if (!["pending", "own"].includes(input?.scope)) throw fail(400, "Invalid request scope");
+  const link = await requireLink(input.lineUserId, callSheets);
+  if (input.scope === "pending") requireAdmin(link);
+  const result = await callSheets("listExpenseRequests", input.scope === "own" ? { lineUserId: input.lineUserId } : {});
+  return { ok: true, total: result.total, requests: result.requests };
+}
+
+async function reviewLineExpenseRequest({ input, callSheets }) {
+  if (!["approve", "reject"].includes(input?.decision) || typeof input.recordId !== "string" ||
+      !/^EX-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.recordId)) throw fail(400, "Invalid review request");
+  requireAdmin(await requireLink(input.lineUserId, callSheets));
+  const { found, changed, status } = await callSheets("reviewExpenseRequest", {
+    adminLineUserId: input.lineUserId, recordId: input.recordId, decision: input.decision
+  });
+  return { ok: true, found: found === true, changed: changed === true, status: status || "" };
+}
+
+module.exports = { listLineExpenseRequests, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };

@@ -314,3 +314,16 @@ test("text from outside never reaches the logs through error fields", async (t) 
   assert.match(output, /insufficient_quota/);
   assert.match(output, /TimeoutError/);
 });
+
+test("a choice can show a short label and send a different text", async (t) => {
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    jarvis: () => Response.json({ ok: true, total: 1, requests: [
+      { recordId: "EX-1", date: "2026-12-31", item: "ガソリン", gross: "6800", applicant: "社員B" }
+    ] })
+  });
+  await bot.send(textEvent("U-admin", "経費承認"));
+  await bot.waitForReplies(1);
+  assert.deepEqual(bot.replies[0].choices, ["経費承認 EX-1", "経費却下 EX-1"]);
+  assert.deepEqual(bot.asked, []);
+});
