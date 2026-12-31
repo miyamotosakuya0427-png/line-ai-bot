@@ -2,7 +2,7 @@
 // Expenses and sales sent from the LINE bot. An administrator's entry is saved
 // directly. Other linked employees may only request an expense, which reaches
 // the expense sheet once an administrator approves it.
-const { SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate, readFinancialRows } = require("./financial-sheet-reader");
+const { createSiteLabeler, SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate, readFinancialRows } = require("./financial-sheet-reader");
 const { readAllRows } = require("./sheet-rows");
 
 const LINK_SHEET = "13 LINE連携";
@@ -129,7 +129,7 @@ async function summarizeMoney(month, script, callSheets) {
     try {
       rows = readFinancialRows(await readAllRows((range) => callSheets("readRows", range), sheetName), kind);
     } catch {
-      return { usable: !scriptTotal, suspect: Boolean(scriptTotal), total: null, rows: [] };
+      return { usable: !scriptTotal, suspect: Boolean(scriptTotal), total: null, rows: [], allRows: [] };
     }
     const inMonth = rows.filter((row) => !row.date || row.date.startsWith(month));
     const ok = inMonth.filter((row) => row.status === "ok");
@@ -138,18 +138,21 @@ async function summarizeMoney(month, script, callSheets) {
     const total = { count: ok.length, net: sum("amountYen"), gross: sum("grossYen"), skipped: count("unreadable"), held: count("held") };
     // IDs and amounts can be compared even in a row whose date is not understood.
     const suspect = inMonth.some((row) => row.sameIdCount || row.amountMismatch);
-    return { usable: !scriptTotal || total.skipped <= scriptTotal.skipped, suspect, total, rows: ok };
+    return { usable: !scriptTotal || total.skipped <= scriptTotal.skipped, suspect, total, rows: ok, allRows: rows };
   };
   const [sales, expenses] = await Promise.all([
     readKind("sales", SALES_SHEET, script.sales), readKind("expense", EXPENSE_SHEET, script.expenses)
   ]);
   if (!sales.usable || !expenses.usable) return { unchecked: sales.suspect || expenses.suspect };
+  // The same spellings are one site as in the site profit. The first name found is shown.
+  const siteOf = (row) => ({ id: row.siteId, name: row.siteName });
+  const siteLabel = createSiteLabeler([...sales.allRows, ...expenses.allRows].map(siteOf), true);
   const sites = new Map();
   for (const [key, { rows }] of [["salesNet", sales], ["expenseNet", expenses]]) {
     for (const row of rows) {
-      const name = row.siteName || row.siteId || "現場名なし";
-      if (!sites.has(name)) sites.set(name, { name, salesNet: 0, expenseNet: 0 });
-      sites.get(name)[key] += row.amountYen;
+      const label = siteLabel(siteOf(row));
+      if (!sites.has(label)) sites.set(label, { name: row.siteName || row.siteId || "現場名なし", salesNet: 0, expenseNet: 0 });
+      sites.get(label)[key] += row.amountYen;
     }
   }
   return {
