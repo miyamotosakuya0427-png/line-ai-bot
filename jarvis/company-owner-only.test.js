@@ -8,20 +8,25 @@ const {SALES_HEADERS,EXPENSE_HEADERS}=require("./core/financial-sheet-reader");
 const TOKEN="t".repeat(40), OWNER="o".repeat(40), SECRET=987654;
 const id=n=>`00000000-0000-4000-8000-00000000000${n}`;
 
-async function start(t,{ownerToken=OWNER}={}) {
+async function start(t,{ownerToken=OWNER,options={}}={}) {
   const jobs=[
     {id:id(1),type:"assistant.request",status:"failed",payload:{request:"天気"}},
-    {id:id(2),type:"assistant.company_question",status:"failed",payload:{request:"売上",companyContext:{revenueYen:SECRET}}},
-    {id:id(3),type:"department.tax",status:"failed",payload:{request:"集計"},result:{answer:"売上は"+SECRET}},
+    {id:id(2),type:"assistant.company_question",status:"failed",idempotencyKey:"same-key",payload:{request:"売上",companyContext:{revenueYen:SECRET}}},
+    {id:id(3),type:"department.tax",status:"failed",idempotencyKey:"cc-task-x-content",payload:{request:"集計"},result:{answer:"売上は"+SECRET}},
     {id:id(4),type:"department.content",status:"failed",payload:{request:"動画"}}
   ];
   const changed=[], sheetCalls=[];
   const jobStore={
     list:async()=>jobs, get:async wanted=>jobs.find(job=>job.id===wanted)||null,
     transition:async(wanted,status)=>{changed.push(wanted);return {id:wanted,status};},
-    create:async value=>({created:true,job:{id:id(9),status:"queued",...value}})
+    getByIdempotencyKey:async key=>jobs.find(job=>job.idempotencyKey===key)||null,
+    // Like the real stores: the same key returns the earlier job, whatever its type.
+    create:async value=>{
+      const old=value.idempotencyKey&&jobs.find(job=>job.idempotencyKey===value.idempotencyKey);
+      return old?{created:false,job:old}:{created:true,job:{id:id(9),status:"queued",...value}};
+    }
   };
-  const app=createServer({token:TOKEN,ownerToken,jobStore,sheetsUrl:"https://script.google.com/macros/s/x/exec",sheetsToken:"s".repeat(64),
+  const app=createServer({token:TOKEN,ownerToken,jobStore,...options,sheetsUrl:"https://script.google.com/macros/s/x/exec",sheetsToken:"s".repeat(64),
     fetchImpl:async(url,options)=>{
       const body=JSON.parse(options.body);sheetCalls.push(body);
       if(body.action==="listSheets")return Response.json({ok:true,sheets:["04 売上","05 経費"]});
@@ -80,4 +85,32 @@ test("without an owner token configured, company data stays closed",async t=>{
   const {call}=await start(t,{ownerToken:""});
   assert.equal((await call(TOKEN,"/v1/company/financials")).status,403);
   assert.equal((await call(TOKEN,"/v1/jobs/"+id(2))).status,403);
+});
+
+test("reusing the key of an owner's request does not return its answer",async t=>{
+  const {call}=await start(t);
+  const generic={type:"assistant.request",payload:{request:"x"},idempotencyKey:"same-key"};
+  for(const [path,body] of [["/v1/jobs",generic],["/v1/departments/content/tasks",{request:"x",idempotencyKey:"same-key"}],["/v1/content/tasks",{request:"x",idempotencyKey:"same-key"}]]){
+    const {status,text}=await call(TOKEN,path,body);
+    assert.equal(status,409,path);
+    assert.equal(text.includes(String(SECRET)),false,path);
+  }
+  assert.equal((await call(OWNER,"/v1/jobs",generic)).status,409,"another kind of request is not mixed up for the owner either");
+});
+
+test("the command center cannot be used to reach company departments with the general token",async t=>{
+  const handlers=Object.fromEntries(["tax","hr","construction","management","jarvis","content"].map(name=>["department."+name,async()=>({})]));
+  let planned=["tax"];
+  const commandPlanner={plan:async()=>({departmentIds:planned,actionClass:"analyze",rationale:"x"})};
+  const {call}=await start(t,{options:{worker:{},departmentHandlers:handlers,commandPlanner}});
+  const dispatch=(token,departmentIds,idempotencyKey="")=>call(token,"/v1/command-center/dispatch",{request:"売上を整理",departmentIds,idempotencyKey});
+  for(const name of ["tax","hr","construction","management","jarvis"])assert.equal((await dispatch(TOKEN,["content",name])).status,403,name);
+  assert.equal((await call(TOKEN,"/v1/command-center/plan",{request:"売上を整理"})).status,403);
+  assert.equal((await dispatch(TOKEN,["content"])).status,200);
+  const reused=await dispatch(TOKEN,["content"],"x");
+  assert.deepEqual([reused.status,reused.text.includes(String(SECRET))],[409,false]);
+  assert.equal((await dispatch(OWNER,["tax"])).status,200);
+  assert.equal((await call(OWNER,"/v1/command-center/plan",{request:"売上を整理"})).status,200);
+  planned=["content"];
+  assert.equal((await call(TOKEN,"/v1/command-center/plan",{request:"動画"})).status,200);
 });
