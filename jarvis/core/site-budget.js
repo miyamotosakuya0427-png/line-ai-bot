@@ -47,11 +47,13 @@ async function listBudgets({ input, callSheets }) {
   const sites = result.sites.filter((site) => site.budgetYen > 0)
     .map(({ name, budgetYen, expenseYen, laborYen, ambiguous = false, heldExpense }) => ({ name, ambiguous, heldExpense, budgetYen, expenseYen, laborYen, usedYen: expenseYen + laborYen }))
     .sort((a, b) => b.usedYen / b.budgetYen - a.usedYen / a.budgetYen);
+  // A held refund could still bring the site back within its budget.
+  const isOver = (site) => site.usedYen + (site.heldExpense?.refundYen || 0) > site.budgetYen;
   return {
     ok: true, total: sites.length, sites: sites.slice(offset, offset + PAGE_SIZE),
     // Costs of an ambiguous site or one with held expenses are only partly known, so it is over budget only when that part already is.
-    unknownCount: sites.filter((site) => (site.ambiguous || site.heldExpense) && site.usedYen <= site.budgetYen).length,
-    overCount: sites.filter((site) => site.usedYen > site.budgetYen).length,
+    unknownCount: sites.filter((site) => (site.ambiguous || site.heldExpense) && !isOver(site)).length,
+    overCount: sites.filter(isOver).length,
     heldExpenses: result.held.expenses,
     daysWithoutRate: result.daysWithoutRate, peopleWithoutReport: result.peopleWithoutReport,
     skipped: { expenses: result.skipped.expenses, reports: result.skipped.reports, budgets: skipped }

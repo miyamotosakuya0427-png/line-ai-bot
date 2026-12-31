@@ -120,27 +120,30 @@ async function reviewLineExpenseRequest({ input, callSheets }) {
 const MAX_SUMMARY_SITES = 5;
 
 // The month's money by the same rules as the site profit, so that held rows stay out here too.
-// Returns null when a sheet cannot be read here as well as the Apps Script reads it: the script
-// knows a date from its value, while here it is only text in the sheet's own format.
+// The script's own totals stay, marked "unchecked" if they may include held rows, when a sheet
+// cannot be read here as well as there: the script knows a date from its value, while here it
+// is only text in the sheet's own format.
 async function summarizeMoney(month, script, callSheets) {
   const readKind = async (kind, sheetName, scriptTotal) => {
     let rows;
     try {
       rows = readFinancialRows(await readAllRows((range) => callSheets("readRows", range), sheetName), kind);
     } catch {
-      return { usable: !scriptTotal, total: null, rows: [] };
+      return { usable: !scriptTotal, suspect: Boolean(scriptTotal), total: null, rows: [] };
     }
     const inMonth = rows.filter((row) => !row.date || row.date.startsWith(month));
     const ok = inMonth.filter((row) => row.status === "ok");
     const count = (status) => inMonth.filter((row) => row.status === status).length;
     const sum = (key) => ok.reduce((total, row) => total + row[key], 0);
     const total = { count: ok.length, net: sum("amountYen"), gross: sum("grossYen"), skipped: count("unreadable"), held: count("held") };
-    return { usable: !scriptTotal || total.skipped <= scriptTotal.skipped, total, rows: ok };
+    // IDs and amounts can be compared even in a row whose date is not understood.
+    const suspect = inMonth.some((row) => row.sameIdCount || row.amountMismatch);
+    return { usable: !scriptTotal || total.skipped <= scriptTotal.skipped, suspect, total, rows: ok };
   };
   const [sales, expenses] = await Promise.all([
     readKind("sales", SALES_SHEET, script.sales), readKind("expense", EXPENSE_SHEET, script.expenses)
   ]);
-  if (!sales.usable || !expenses.usable) return null;
+  if (!sales.usable || !expenses.usable) return { unchecked: sales.suspect || expenses.suspect };
   const sites = new Map();
   for (const [key, { rows }] of [["salesNet", sales], ["expenseNet", expenses]]) {
     for (const row of rows) {

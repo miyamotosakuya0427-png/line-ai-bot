@@ -53,13 +53,14 @@ function moneyLines(name, total) {
   return [total ? `${name}:${yen(total.net)}(税込${yen(total.gross)}、${total.count}件)` : `${name}:シートを確認できません`];
 }
 
-function describe({ month, scope, sales, expenses, pending, reports, sites = [], siteCount = 0 }) {
+function describe({ month, scope, sales, expenses, pending, reports, sites = [], siteCount = 0, unchecked }) {
   const [year, number] = month.split("-").map(Number);
   const isCompany = scope === "company";
   const skipped = [["売上", sales], ["経費", expenses], ["日報", reports]]
     .filter(([, total]) => total?.skipped).map(([name, total]) => `${name}${total.skipped}行`);
   const lines = [`${year}年${number}月の${isCompany ? "集計" : "あなたの日報"}`, ""];
   if (isCompany) {
+    if (unchecked) lines.push("⚠ 売上・経費・差額は暫定です。シートをすべては確認できず、IDの重複や金額の不一致がある行も入っている可能性があります。", "");
     lines.push(...moneyLines("売上", sales), ...moneyLines("経費", expenses));
     if (sales && expenses) lines.push(`差額:${yen(sales.net - expenses.net)}`);
     if (!pending) lines.push("承認待ちの経費:シートを確認できません");
@@ -92,7 +93,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   return {
     text: describe(result),
     choices: [month === selectMonth("今月の集計", now) ? "先月の集計" : "今月の集計",
-      ...(result.pending?.count ? ["経費承認"] : []), ...(result.sales?.held || result.expenses?.held ? ["保留一覧"] : [])]
+      ...(result.pending?.count ? ["経費承認"] : []), ...(result.sales?.held || result.expenses?.held ? ["保留一覧"] : []), ...(result.unchecked ? ["接続確認"] : [])]
   };
 }
 
