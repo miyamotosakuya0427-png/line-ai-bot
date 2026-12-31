@@ -77,7 +77,7 @@ async function startFlow(t, bot, extraSheets = {}) {
   };
   const ss = {
     getSheetByName: (name) => sheets[name] || null,
-    getSheets: () => Object.keys(sheets).map((name) => ({ getName: () => name })),
+    getSheets: () => Object.entries(sheets).map(([name, sheet]) => Object.assign(sheet, { getName: () => name })),
     getSpreadsheetTimeZone: () => "Asia/Tokyo",
     insertSheet: (name) => (sheets[name] = makeSheet([]))
   };
@@ -87,7 +87,9 @@ async function startFlow(t, bot, extraSheets = {}) {
     PropertiesService: { getScriptProperties: () => ({
       getProperty: (name) => ({ JARVIS_SHEETS_TOKEN: "s".repeat(64), SPREADSHEET_ID: "sheet" })[name] || null
     }) },
-    Utilities: { formatDate: (date, timeZone) => new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date) },
+    Logger: { log() {} },
+    Utilities: { formatDate: (date, timeZone, format) => format === "HH:mm"
+      ? date.toLocaleTimeString("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }) : new Intl.DateTimeFormat("sv-SE", { timeZone }).format(date) },
     SpreadsheetApp: { openById: () => ss },
     ContentService: { MimeType: {}, createTextOutput: (content) => ({ content, setMimeType() { return this; } }) }
   };
@@ -123,7 +125,9 @@ async function startFlow(t, bot, extraSheets = {}) {
   const callScript = (fields) => JSON.parse(script.doPost({
     postData: { contents: JSON.stringify({ token: "s".repeat(64), ...fields }) }
   }).content);
-  return { sheets, say, callScript, loseNextResponse: () => { failNext = true; } };
+  // Runs a function by hand, as in the Apps Script editor.
+  const runScript = (name) => script[name]();
+  return { sheets, say, callScript, runScript, loseNextResponse: () => { failNext = true; } };
 }
 
 module.exports = { startFlow, ADMIN, STAFF, OTHER, UNLINKED };

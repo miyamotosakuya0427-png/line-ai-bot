@@ -880,3 +880,124 @@ function registerOneEmployees() {
     lock.releaseLock();
   }
 }
+
+/*
+ * 旧16列の日報を「03 日報」へ写す。Apps Scriptの画面から手動で実行する。外部からは呼び出せない。
+ * 旧シートは名前ではなく見出しで探し、読むだけで変更しない。
+ * 結果には件数と行番号だけを出し、氏名や現場名は出さない。
+ */
+const OLD_REPORT_HEADERS = [
+  "日報ID", "日付", "従業員ID", "従業員名", "現場ID", "現場名", "作業内容", "開始時刻",
+  "終了時刻", "休憩", "実働時間", "人工", "残業", "交通費", "備考", "登録日時"
+];
+
+/** 写す件数を確認する。シートは変更しない。 */
+function previewOldDailyReports() {
+  const props = PropertiesService.getScriptProperties();
+  return logMigration("確認だけ（変更なし）", planOldDailyReports(SpreadsheetApp.openById(props.getProperty("SPREADSHEET_ID"))));
+}
+
+/** 実際に写す。何度実行しても、同じ日報は1件だけになる。 */
+function copyOldDailyReports() {
+  const ss = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty("SPREADSHEET_ID"));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const plan = planOldDailyReports(ss);
+    if (plan.rows.length) {
+      const audit = result => appendAuditEvent(ss, [new Date(), "", "旧日報の移行", "", "", "", plan.rows.length + "件", result]);
+      audit("開始");
+      addRows(ss.getSheetByName(DAILY_REPORT_SHEET), plan.rows.map(row => row.map(asCell)));
+      audit("成功");
+    }
+    return logMigration("移行しました", plan);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function logMigration(title, plan) {
+  const list = rows => rows.length + "件" + (rows.length ? "（旧シートの行: " + rows.slice(0, 50).join(", ") + (rows.length > 50 ? " ほか" : "") + "）" : "");
+  const dates = plan.rows.map(row => row[2]).sort();
+  const text = [
+    title, "旧シート: " + plan.sheetName, "旧シートの日報: " + plan.total + "件",
+    "写す日報: " + plan.rows.length + "件" + (dates.length ? "（" + dates[0] + "〜" + dates[dates.length - 1] + "）" : ""),
+    "写し終わっているか、写したあとに取り消された日報: " + list(plan.done),
+    "同じ人・日・現場・開始時刻の日報が別のIDであるため、写さない: " + list(plan.same),
+    "旧シートの中で日報IDが重なっているため、写さない: " + list(plan.repeated),
+    "必要な項目が空か読めないため、写さない: " + list(plan.unreadable),
+    "写すが、旧シートの実働時間と時刻からの計算が違う: " + list(plan.different)
+  ].join("\n");
+  Logger.log(text);
+  return text;
+}
+
+function planOldDailyReports(ss) {
+  const plain = value => String(value).normalize("NFKC").replace(/\s/g, "");
+  const wanted = OLD_REPORT_HEADERS.map(plain);
+  const found = ss.getSheets().filter(sheet => {
+    if (sheet.getName() === DAILY_REPORT_SHEET || sheet.getLastRow() < 1) return false;
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0].map(plain);
+    return wanted.every(name => headers.filter(header => header === name).length === 1);
+  });
+  // バックアップが複数あるときに、違うシートを写さない。
+  if (found.length !== 1) throw new Error("旧16列の日報シートが" + found.length + "枚見つかりました。1枚のときだけ実行できます。");
+  const target = ss.getSheetByName(DAILY_REPORT_SHEET);
+  if (!target || !headersMatch(target, DAILY_REPORT_HEADERS)) throw new Error("「03 日報」の見出しを確認してください。");
+  const history = ss.getSheetByName(DAILY_REPORT_HISTORY_SHEET);
+  if (history && !headersMatch(history, DAILY_REPORT_HISTORY_HEADERS)) throw new Error("日報変更履歴の見出しを確認してください。");
+
+  const read = sheet => {
+    const range = sheet.getDataRange();
+    return { values: range.getValues(), shown: range.getDisplayValues().map(row => row.map(cell => cell.trim())) };
+  };
+  const pad = text => String(text).padStart(2, "0");
+  const time = (value, shown) => {
+    const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(shown);
+    if (match && Number(match[1]) < 24 && Number(match[2]) < 60) return pad(match[1]) + ":" + match[2];
+    return Object.prototype.toString.call(value) === "[object Date]" && !isNaN(value.getTime())
+      ? Utilities.formatDate(value, ss.getSpreadsheetTimeZone(), "HH:mm") : "";
+  };
+  const key = (id, date, site, start) => JSON.stringify([id, date, plain(site), start]);
+  const minutes = text => Number(text.slice(0, 2)) * 60 + Number(text.slice(3));
+
+  const current = read(target);
+  const ids = new Set(current.shown.slice(1).map(row => row[0]));
+  // 写したあとに訂正や取消をした日報を、もう一度写さない。
+  if (history) read(history).shown.slice(1).forEach(row => ids.add(row[4]));
+  const same = new Set(current.shown.slice(1).map((row, i) =>
+    key(row[3], isoDate(ss, current.values[i + 1][2]), row[5], time(current.values[i + 1][7], row[7]))));
+
+  const old = read(found[0]);
+  const headers = old.shown[0].map(plain);
+  const plan = { sheetName: found[0].getName(), total: 0, rows: [], done: [], same: [], repeated: [], unreadable: [], different: [] };
+  const count = {};
+  const idColumn = headers.indexOf("日報ID");
+  old.shown.slice(1).forEach(row => { count["#" + row[idColumn]] = (count["#" + row[idColumn]] || 0) + 1; });
+  old.shown.forEach((row, i) => {
+    if (i === 0 || row.every(cell => !cell)) return;
+    plan.total++;
+    const text = name => row[headers.indexOf(plain(name))];
+    const value = name => old.values[i][headers.indexOf(plain(name))];
+    // LINEで訂正・取消できるのは「DR-」で始まるIDだけ。元のIDは後ろに残す。
+    const oldId = text("日報ID");
+    const id = /^DR-[\w-]{1,60}$/.test(oldId) ? oldId : /^[\w-]{1,50}$/.test(oldId) ? "DR-OLD-" + oldId : "";
+    const date = isoDate(ss, value("日付"));
+    const start = time(value("開始時刻"), text("開始時刻"));
+    const end = time(value("終了時刻"), text("終了時刻"));
+    // 旧シートの休憩は、数字なら分、「1:00」なら長さ。
+    const rest = time(value("休憩"), text("休憩"));
+    const breakMinutes = rest ? minutes(rest) : Number(text("休憩") || 0);
+    if (!id || !date || !text("従業員ID") || !text("従業員名") || !text("現場名") || !start || !end || !(breakMinutes >= 0)) return plan.unreadable.push(i + 1);
+    if (count["#" + oldId] > 1) return plan.repeated.push(i + 1);
+    if (ids.has(id)) return plan.done.push(i + 1);
+    if (same.has(key(text("従業員ID"), date, text("現場名"), start))) return plan.same.push(i + 1);
+    const worked = (minutes(end) - minutes(start) + 1440) % 1440 - breakMinutes;
+    if (text("実働時間") && !(Math.abs(Number(text("実働時間")) - Math.max(0, worked) / 60) < 0.02)) plan.different.push(i + 1);
+    plan.rows.push([
+      id, text("登録日時"), date, text("従業員ID"), text("従業員名"), text("現場名"), text("作業内容") || "記載なし",
+      start, end, breakMinutes, 1, "", "", text("備考")
+    ]);
+  });
+  return plan;
+}
