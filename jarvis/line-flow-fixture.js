@@ -13,12 +13,23 @@ const [ADMIN, STAFF, OTHER, UNLINKED] = ["a", "b", "c", "d"].map(id);
 
 function makeSheet(rows) {
   // Like Sheets, a leading apostrophe marks text and is not part of the value.
-  // Other text is converted when it looks like a number or a date.
+  // Other text is converted when it looks like a number, a date or a time, and is
+  // then shown in the format of the sheet instead of as it was sent.
   const store = (value) => {
+    // A Date is shown in the format of the spreadsheet's locale, whatever that is.
+    if (Object.prototype.toString.call(value) === "[object Date]") return value.toLocaleDateString("en-US", { timeZone: "Asia/Tokyo" });
     if (typeof value !== "string") return value;
     if (value.startsWith("'")) return value.slice(1);
     if (/^\d+$/.test(value)) return Number(value);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value.replaceAll("-", "/");
+    if (/^\d{2}:\d{2}$/.test(value)) return Number(value.slice(0, 2)) + value.slice(2) + ":00";
     return /^\d{1,2}[-/]\d{1,2}$/.test(value) ? "2026-" + value.split(/[-/]/).map((part) => part.padStart(2, "0")).join("-") : value;
+  };
+  // What a script reads from a converted cell is a Date, not text.
+  const read = (value) => {
+    if (/^\d{4}\/\d{2}\/\d{2}$/.test(value)) return new Date(value.replaceAll("/", "-") + "T00:00:00+09:00");
+    if (/^\d{1,2}:\d{2}:00$/.test(value)) return new Date("1899-12-30T" + value.padStart(8, "0") + "+09:00");
+    return value;
   };
   let maxRows = Math.max(1000, rows.length);
   return {
@@ -28,7 +39,7 @@ function makeSheet(rows) {
     getLastRow: () => rows.length,
     getLastColumn: () => Math.max(...rows.map((row) => row.length)),
     getDataRange: () => ({
-      getValues: () => rows.map((row) => [...row]),
+      getValues: () => rows.map((row) => row.map(read)),
       getDisplayValues: () => rows.map((row) => row.map((value) => String(value ?? "")))
     }),
     getMaxRows: () => maxRows,
