@@ -1,0 +1,118 @@
+"use strict";
+// The monthly summary, from the LINE bot to the spreadsheet.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { startFlow, ADMIN, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
+const { SALES_HEADERS, EXPENSE_HEADERS } = require("./core/financial-sheet-reader");
+const bot = require("../line-summary");
+
+const NOW = Date.parse("2026-12-31T03:00:00Z");
+const REPORT_HEADERS = require("node:fs").readFileSync(require.resolve("../apps-script/Code.gs"), "utf8")
+  .match(/const DAILY_REPORT_HEADERS = (\[[\s\S]*?\]);/)[1];
+const sale = (date, site, net) => ["SA", date, "", site, "", "工事", net, net / 10, net * 1.1, "", "", ""];
+const expense = (date, site, net) => ["EX", date, "", site, "経費", "材料", "", net, net / 10, net * 1.1, "", "", "", ""];
+const report = (date, employee, site, start, end, workers = 1) =>
+  ["DR", "", date, employee, "", site, "作業", start, end, 60, workers, "", "", ""];
+
+async function start(t, { sales = [], expenses = [], reports = [], extra = {} } = {}) {
+  const flow = await startFlow(t, bot, {
+    "04 売上": [[...SALES_HEADERS], ...sales],
+    "05 経費": [[...EXPENSE_HEADERS], ...expenses],
+    "03 日報": [JSON.parse(REPORT_HEADERS), ...reports],
+    ...extra
+  });
+  return { ...flow, ask: (user, message = "今月の集計", now = NOW) => bot.handleCommand(message, user, now) };
+}
+
+test("an administrator sees the company's month, counting only that month", async (t) => {
+  const { ask } = await start(t, {
+    // The first instant of January in Japan is still December in UTC.
+    sales: [sale("2026-12-01", "A邸", 1000000), sale(new Date("2026-12-30T15:00:00Z"), "B邸", 200000),
+      sale(new Date("2026-12-31T15:00:00Z"), "A邸", 7), sale("2026/11/30", "A邸", 9)],
+    expenses: [expense("2026/12/5", "A邸", 300000), expense("2026-12-06", "", 1000)],
+    reports: [report("2026-12-01", "EMP901", "A邸", "08:00", "17:00", 3), report("2026-12-01", "EMP902", "A邸", "08:00", "17:00", 2)]
+  });
+  const { text, choices } = await ask(ADMIN);
+  assert.match(text, /^2026年12月の集計/);
+  assert.match(text, /売上:1,200,000円\(税込1,320,000円、2件\)/);
+  assert.match(text, /経費:301,000円\(税込331,100円、2件\)/);
+  assert.match(text, /差額:899,000円/);
+  assert.match(text, /日報:2件\(提出者2人\)\n延べ人数:5人[^\n]*\n※同じ日・同じ現場[^\n]*1件/);
+  assert.match(text, /A邸\n 売上1,000,000円 \/ 経費300,000円[\s\S]*現場名なし\n 売上0円 \/ 経費1,000円/);
+  assert.doesNotMatch(text, /⚠/);
+  assert.deepEqual(choices, ["先月の集計"]);
+  assert.match((await ask(ADMIN, "先月の集計")).text, /^2026年11月[\s\S]*売上:9円/);
+});
+
+test("staff see only their own reports, never company money", async (t) => {
+  const { ask } = await start(t, {
+    sales: [sale("2026-12-01", "A邸", 1000000)],
+    reports: [report("2026-12-01", "EMP901", "A邸", "08:00", "17:30"), report("2026-12-02", "EMP901", "A邸", "22:00", "5:00:00"),
+      report("2026-12-03", "EMP902", "B邸", "08:00", "17:00")]
+  });
+  const { text } = await ask(STAFF);
+  assert.match(text, /あなたの日報\n\n日報:2件\(2日分\)\n作業時間の合計:14時間30分/);
+  assert.doesNotMatch(text, /売上|経費|円|邸/);
+  assert.match((await ask(OTHER)).text, /日報:1件/);
+  assert.match((await ask(UNLINKED)).text, /従業員だけ/);
+});
+
+test("more than 100 rows are all counted", async (t) => {
+  const { ask } = await start(t, { sales: Array.from({ length: 250 }, (_, i) => sale("2026-12-10", "現場" + i % 7, 10000)) });
+  assert.match((await ask(ADMIN)).text, /売上:2,500,000円[^\n]*250件[\s\S]*ほか2現場/);
+});
+
+test("unreadable rows and sheets are reported instead of being hidden", async (t) => {
+  const { ask, sheets } = await start(t, {
+    sales: [sale("12月ごろ", "A邸", 100), sale("2026-12-01", "A邸", 500), [...sale("2026-12-02", "A邸", 0).fill("未定", 6, 7)],
+      Array(12).fill("")],
+    expenses: [expense("2026-12-01", "A邸", 100)]
+  });
+  assert.match((await ask(ADMIN)).text, /売上:500円[^\n]*1件[\s\S]*入っていない行があります:売上2行/);
+  sheets["05 経費"].rows[0][1] = "日にち";
+  const { text } = await ask(ADMIN);
+  assert.match(text, /経費:シートを確認できません/);
+  assert.doesNotMatch(text, /差額:/);
+});
+
+test("expenses waiting for approval are shown separately", async (t) => {
+  const headers = [...EXPENSE_HEADERS, "申請者LINEユーザーID", "申請者従業員ID", "申請者", "状態", "処理者LINEユーザーID", "処理日時"];
+  const request = (date, status) => [...expense(date, "A邸", 1000), STAFF, "EMP901", "社員B", status, "", ""];
+  const flow = await start(t, { extra: { "15 経費申請": [headers, request("2026-12-01", "確認待ち"), request("2026-12-01", "却下"), request("2026-11-01", "確認待ち")] } });
+  const { text, choices } = await flow.ask(ADMIN);
+  assert.match(text, /経費:0円[\s\S]*承認待ちの経費:1件 税込1,100円/);
+  assert.deepEqual(choices, ["先月の集計", "経費承認"]);
+});
+
+test("the month is read from the message, across years and full-width digits", async (t) => {
+  const { ask } = await start(t);
+  const january = Date.parse("2026-12-31T15:00:00Z");
+  const title = async (message, now) => (await ask(ADMIN, message, now)).text.split("\n")[0];
+  assert.equal(await title("今月の売上", january), "2027年1月の集計");
+  assert.equal(await title("先月の集計", january), "2026年12月の集計");
+  assert.equal(await title("１２月の経費", january), "2026年12月の集計");
+  assert.equal(await title("2025年3月の集計"), "2025年3月の集計");
+  assert.equal(await title("経費集計"), "2026年12月の集計");
+  assert.match((await ask(ADMIN, "13月の集計")).text, /1〜12/);
+  const source = { type: "user", userId: ADMIN };
+  for (const message of ["今月の売上を伸ばす方法", "売上 12月1日 A邸 100円", "日報 今日 A邸", "日報一覧"]) {
+    assert.equal(bot.handles(message, source), false, message);
+  }
+  assert.equal(bot.handles("今月の集計", { type: "group", userId: ADMIN }), false);
+});
+
+test("a suspended administrator can no longer see the summary", async (t) => {
+  const { ask, sheets } = await start(t);
+  assert.match((await ask(ADMIN)).text, /集計/);
+  sheets["13 LINE連携"].rows[1][7] = "停止";
+  assert.match((await ask(ADMIN)).text, /従業員だけ/);
+});
+
+test("the sheet side also refuses company totals to anyone but an administrator", async (t) => {
+  const { callScript } = await start(t);
+  const request = (fields) => callScript({ action: "monthlySummary", month: "2026-12", ...fields });
+  assert.equal(request({ adminLineUserId: ADMIN }).ok, true);
+  assert.deepEqual(request({ adminLineUserId: STAFF }), { ok: false, error: "Administrator authorization required" });
+  assert.equal(request({}).ok, false);
+  assert.deepEqual(Object.keys(request({ employeeId: "EMP901" })), ["ok", "reports"]);
+});

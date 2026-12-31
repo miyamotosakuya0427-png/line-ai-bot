@@ -5,10 +5,10 @@
 // confirms it. JARVIS checks who the sender is: administrators save directly,
 // other employees request an expense that an administrator approves here.
 const crypto = require("node:crypto");
+const { callJarvis, isConfigured } = require("./jarvis-client");
 
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 const MAX_DRAFTS = 1000;
-const JARVIS_TIMEOUT_MS = 40_000;
 const drafts = new Map();
 
 const KINDS = {
@@ -43,10 +43,6 @@ const saveLabel = (name) => name + "を登録";
 const cancelLabel = (name) => name + "をやめる";
 const nameOf = (message) => Object.keys(KINDS).find((name) => message.startsWith(name));
 
-function isConfigured() {
-  return Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
-}
-
 // "売上を伸ばすには?" and similar questions still go to the ordinary AI chat.
 function handles(message, source) {
   const name = nameOf(message);
@@ -76,27 +72,6 @@ async function handleCommand(message, userId, now = Date.now()) {
     return { text: `登録待ちの${name}はありません。もう一度、内容を送ってください。` };
   }
   return save(name, draft, userId);
-}
-
-async function callJarvis(path, body) {
-  let status = 0;
-  try {
-    const response = await fetch(new URL(path, process.env.JARVIS_BASE_URL), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + process.env.JARVIS_LINE_BOT_TOKEN
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(JARVIS_TIMEOUT_MS)
-    });
-    status = response.status;
-    if (response.ok) return { status, result: await response.json() };
-  } catch {
-    // The caller treats a missing result as "not confirmed".
-  }
-  console.error("Finance request failed", { status });
-  return { status, result: null };
 }
 
 async function listRequests(command, userId) {

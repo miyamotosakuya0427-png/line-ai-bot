@@ -5,7 +5,7 @@
 // and JARVIS checks that the sender is a linked employee. Senders can also
 // correct or cancel their own reports; the old contents are kept in a history sheet.
 const crypto = require("node:crypto");
-const { errorName } = require("./safe-log");
+const { callJarvis, isConfigured } = require("./jarvis-client");
 
 const SAVE = "日報を登録";
 const CANCEL = "日報をやめる";
@@ -15,7 +15,6 @@ const SELECT = /^日報(訂正|取消) (DR-[0-9a-f-]{36})$/;
 const CORRECTION = /^日報の?(訂正|修正)[\s::、]+/;
 const DRAFT_TTL_MS = 30 * 60 * 1000;
 const MAX_DRAFTS = 1000;
-const JARVIS_TIMEOUT_MS = 40_000;
 // One entry per sender: a new report, or a change to a saved one (with "operation").
 const drafts = new Map();
 
@@ -53,10 +52,6 @@ const SCHEMA = {
   },
   required: [...Object.keys(REQUIRED), ...Object.keys(OPTIONAL), "breakMinutes", "workerCount"]
 };
-
-function isConfigured() {
-  return Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
-}
 
 // Reports are personal, so they are accepted only in a one-to-one chat.
 function handles(message, source) {
@@ -104,27 +99,6 @@ async function handleCommand(message, userId) {
   if (message !== SAVE) return null;
   if (!draft || draft.operation) return { text: "登録待ちの日報はありません。もう一度、日報の内容を送ってください。" };
   return save(draft, userId);
-}
-
-async function callJarvis(path, body) {
-  let status = 0;
-  try {
-    const response = await fetch(new URL(path, process.env.JARVIS_BASE_URL), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + process.env.JARVIS_LINE_BOT_TOKEN
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(JARVIS_TIMEOUT_MS)
-    });
-    status = response.status;
-    if (response.ok) return { status, result: await response.json() };
-  } catch (error) {
-    console.error("Daily report request failed", { name: errorName(error) });
-  }
-  console.error("Daily report request was not completed", { status });
-  return { status, result: null };
 }
 
 async function save(draft, userId) {
