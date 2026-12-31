@@ -60,6 +60,7 @@ test("more than ten entries are shown in pages that keep the month", async (t) =
   assert.match(second.text, /12件 1,200円/);
   assert.equal(second.text.match(/・11\/1 /g).length, 2);
   assert.match((await ask("11月の経費一覧 9ページ")).text, /このページにはありません/);
+  assert.equal(bot.handles("経費一覧 1000ページ", { type: "user", userId: ADMIN }), true);
 });
 
 test("only administrators can see the lists, and other messages are left alone", async (t) => {
@@ -69,4 +70,14 @@ test("only administrators can see the lists, and other messages are left alone",
   const source = { type: "user", userId: ADMIN };
   for (const message of ["経費一覧を作って", "日報一覧", "経費 一覧表 500円", "保留"]) assert.equal(bot.handles(message, source), false, message);
   assert.equal(bot.handles("経費一覧", { type: "group", userId: ADMIN }), false);
+});
+
+test("one ID repeated in very many rows stays cheap and names only the first rows", async () => {
+  const { readFinancialRows } = require("./core/financial-sheet-reader");
+  const count = 40000;
+  const started = Date.now();
+  const rows = readFinancialRows([EXPENSE_HEADERS, ...Array.from({ length: count }, () => expense("EX-1", "2026-12-01", 100))], "expense");
+  assert.ok(Date.now() - started < 5000);
+  assert.deepEqual([rows[0].sameIdRows, rows[0].sameIdCount], [[3, 4, 5, 6, 7], count - 1]);
+  assert.deepEqual(rows.at(-1).sameIdRows, [2, 3, 4, 5, 6]);
 });

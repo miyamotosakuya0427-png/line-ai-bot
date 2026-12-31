@@ -151,3 +151,34 @@ test("a broken invoice sheet does not hide sales and expenses on the screen", as
   assert.equal(financials.receivables, undefined);
   assert.match(financials.receivablesStatus, /未収金は集計していません/);
 });
+
+test("held entries stay out of the summary as in the site profit, and are pointed out", async (t) => {
+  const twice = sale("2026-12-01", "A邸", 5000);
+  const wrong = expense("2026-12-02", "B邸", 300);
+  wrong[9] = 999;
+  const { ask } = await start(t, {
+    sales: [sale("2026-12-01", "A邸", 1000), twice, [...twice]], expenses: [wrong, expense("2026-12-03", "A邸", 100)]
+  });
+  const { text, choices } = await ask(ADMIN);
+  assert.match(text, /売上:1,000円[^\n]*1件\)\n経費:100円[^\n]*1件\)\n差額:900円/);
+  assert.match(text, /・A邸\n 売上1,000円 \/ 経費100円/);
+  assert.doesNotMatch(text, /B邸/);
+  assert.match(text, /入れていないもの:売上2件、経費1件。「保留一覧」/);
+  assert.ok(choices.includes("保留一覧"));
+  assert.doesNotMatch((await ask(ADMIN, "先月の集計")).text, /保留/);
+  assert.doesNotMatch((await ask(STAFF)).text, /保留|円/);
+});
+
+test("sales are totalled even when the Apps Script cannot read their sheet", async (t) => {
+  // As with a script made before the tax column could be missing.
+  const { summarizeMonth } = require("./core/line-finance-entry");
+  const rows = {
+    "13 LINE連携": [["", "LINEユーザーID", "", "", "", "", "権限", "状態"], ["L1", ADMIN, "", "E1", "A", "", "管理者", "有効"]],
+    "04 売上": [SALES_HEADERS.filter((name) => name !== "消費税"), sale("2026-12-01", "A邸", 1000).filter((_, i) => i !== 7)],
+    "05 経費": [EXPENSE_HEADERS]
+  };
+  const callSheets = async (action, { sheetName }) => action === "readRows" ? { rows: rows[sheetName], total: rows[sheetName].length }
+    : { ok: true, sales: null, expenses: { count: 0, net: 0, gross: 0, skipped: 0 }, sites: [], siteCount: 0 };
+  const result = await summarizeMonth({ input: { month: "2026-12", lineUserId: ADMIN }, callSheets });
+  assert.deepEqual([result.sales.net, result.sales.gross, result.siteCount], [1000, 1100, 1]);
+});

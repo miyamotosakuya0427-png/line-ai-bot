@@ -72,6 +72,8 @@ function describe({ month, scope, sales, expenses, pending, reports, sites = [],
     if (siteCount > sites.length) lines.push(`ほか${siteCount - sites.length}現場`);
   }
   if (skipped.length) lines.push("", `⚠ 日付や数字を読めず、集計に入っていない行があります:${skipped.join("、")}`);
+  const held = [["売上", sales], ["経費", expenses]].filter(([, total]) => total?.held).map(([name, total]) => `${name}${total.held}件`);
+  if (held.length) lines.push("", `⚠ IDの重複か金額の不一致で保留にし、入れていないもの:${held.join("、")}。「保留一覧」で確認できます`);
   if (isCompany) lines.push("", "金額は税抜で、売上・経費シートに登録済みの分だけです。差額は会社の利益とは異なります。");
   return lines.join("\n");
 }
@@ -90,7 +92,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   return {
     text: describe(result),
     choices: [month === selectMonth("今月の集計", now) ? "先月の集計" : "今月の集計",
-      ...(result.pending?.count ? ["経費承認"] : [])]
+      ...(result.pending?.count ? ["経費承認"] : []), ...(result.sales?.held || result.expenses?.held ? ["保留一覧"] : [])]
   };
 }
 

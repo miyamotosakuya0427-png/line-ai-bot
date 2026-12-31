@@ -6,7 +6,6 @@ const { SALES_SHEET, EXPENSE_SHEET, readFinancialRows, inPeriod } = require("./f
 const { requireLink, requireAdmin } = require("./line-finance-entry");
 
 const PAGE_SIZE = 10;
-const MAX_SAME_ID_ROWS = 5;
 
 const short = (value) => String(value).trim().replace(/\s+/g, " ").slice(0, 40);
 
@@ -31,7 +30,7 @@ async function listFinance({ input, callSheets }) {
     entries: found.slice(offset, offset + PAGE_SIZE).map((row) => ({
       kind: row.kind, rowNumber: row.rowNumber, status: row.status, date: row.date, amountYen: row.amountYen, taxYen: row.taxYen, grossYen: row.grossYen,
       siteName: short(row.siteName), item: short(row.item), partner: short(row.partner),
-      amountMismatch: row.amountMismatch, sameIdRows: row.sameIdRows.slice(0, MAX_SAME_ID_ROWS), sameIdCount: row.sameIdRows.length
+      amountMismatch: row.amountMismatch, sameIdRows: row.sameIdRows, sameIdCount: row.sameIdCount
     }))
   };
 }
