@@ -1,103 +1,22 @@
 "use strict";
-// Runs the expense request and approval flow through the real bot module, the
-// real JARVIS server and the real Apps Script code, over in-memory sheets.
+// The expense request and approval flow, from the LINE bot to the spreadsheet.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const { createServer } = require("./server");
+const { startFlow, ADMIN, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
 const { EXPENSE_HEADERS } = require("./core/financial-sheet-reader");
 const bot = require("../line-finance");
 
-const TOKEN = "line-bot-token-".padEnd(40, "x");
-const id = (letter) => "U" + letter.repeat(32);
-const [ADMIN, STAFF, OTHER, UNLINKED] = ["a", "b", "c", "d"].map(id);
 const EXPENSE = {
   date: "2026-12-30", siteName: "A邸", item: "ガソリン", partner: "=石油", category: null, paymentMethod: null,
   notes: null, amountYen: 6800, taxBasis: "included", taxRate: 10
 };
 
-function makeSheet(rows) {
-  // Like Sheets, a leading apostrophe marks text and is not part of the value.
-  const store = (value) => typeof value === "string" ? value.replace(/^'/, "") : value;
-  return {
-    rows,
-    writes: [],
-    getLastRow: () => rows.length,
-    getLastColumn: () => Math.max(...rows.map((row) => row.length)),
-    getDataRange: () => ({ getValues: () => rows.map((row) => [...row]) }),
-    getRange(row, column, height = 1, width = 1) {
-      return {
-        getDisplayValues: () => Array.from({ length: height }, (_, r) =>
-          Array.from({ length: width }, (_, c) => String(rows[row - 1 + r]?.[column - 1 + c] ?? ""))),
-        setValues: (values) => {
-          this.writes.push(values);
-          values.forEach((cells, r) => {
-            rows[row - 1 + r] ??= [];
-            cells.forEach((value, c) => { rows[row - 1 + r][column - 1 + c] = store(value); });
-          });
-        }
-      };
-    }
-  };
-}
-
 async function start(t) {
-  const sheets = {
-    "13 LINE連携": makeSheet([
-      ["連携ID", "LINEユーザーID", "LINE表示名", "従業員ID", "氏名", "", "権限", "状態"],
-      ["L1", ADMIN, "", "EMP900", "管理者A", "", "管理者", "有効"],
-      ["L2", STAFF, "", "EMP901", "社員B", "", "一般", "有効"],
-      ["L3", OTHER, "", "EMP902", "社員C", "", "一般", "有効"]
-    ]),
-    "05 経費": makeSheet([[...EXPENSE_HEADERS]])
-  };
-  const ss = {
-    getSheetByName: (name) => sheets[name] || null,
-    insertSheet: (name) => (sheets[name] = makeSheet([]))
-  };
-  const script = {
-    console,
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({
-      getProperty: (name) => ({ JARVIS_SHEETS_TOKEN: "s".repeat(64), SPREADSHEET_ID: "sheet" })[name] || null
-    }) },
-    SpreadsheetApp: { openById: () => ss },
-    ContentService: { MimeType: {}, createTextOutput: (content) => ({ content, setMimeType() { return this; } }) }
-  };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), script);
-  let failNext = false;
-  const server = createServer({
-    token: "t".repeat(40), lineBotToken: TOKEN,
-    sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "s".repeat(64),
-    fetchImpl: async (url, options) => {
-      const { content } = script.doPost({ postData: { contents: options.body } });
-      if (failNext && !options.body.includes('"readRows"')) {
-        failNext = false;
-        return new Response("", { status: 500 });
-      }
-      return new Response(content);
-    }
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  process.env.JARVIS_BASE_URL = "http://127.0.0.1:" + server.address().port;
-  process.env.JARVIS_LINE_BOT_TOKEN = TOKEN;
-  t.mock.method(console, "error", () => {});
-  t.after(async () => {
-    delete process.env.JARVIS_BASE_URL;
-    delete process.env.JARVIS_LINE_BOT_TOKEN;
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  });
-  const say = async (user, message) => {
-    assert.equal(bot.handles(message, { type: "user", userId: user }), true, message);
-    return bot.handleCommand(message, user);
-  };
+  const flow = await startFlow(t, bot, { "05 経費": [[...EXPENSE_HEADERS]] });
+  const { sheets, say } = flow;
   return {
-    sheets, say,
-    loseNextResponse: () => { failNext = true; },
+    ...flow,
     expenses: () => sheets["05 経費"].rows.slice(1),
     requests: () => sheets["15 経費申請"]?.rows.slice(1) || [],
     submit: async (user, fields = {}) => {

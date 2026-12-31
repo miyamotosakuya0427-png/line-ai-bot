@@ -44,6 +44,8 @@ function doPost(e) {
     if (data.action === "bootstrapAdmin") return bootstrapAdmin(ss, data, props);
     if (data.action === "reviewLineLink") return reviewLineLink(ss, data);
     if (data.action === "appendDailyReport") return appendDailyReport(ss, data);
+    if (data.action === "listDailyReports") return listDailyReports(ss, data);
+    if (data.action === "changeDailyReport") return changeDailyReport(ss, data);
     if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
@@ -288,6 +290,87 @@ function appendDailyReport(ss, data) {
   }
 }
 
+const DAILY_REPORT_KEYS = [
+  "reportId", "recordedAt", "workDate", "employeeId", "employeeName", "siteName", "workDetails",
+  "startTime", "endTime", "breakMinutes", "workerCount", "equipment", "materials", "notes"
+];
+const DAILY_REPORT_HISTORY_SHEET = "16 日報変更履歴";
+const DAILY_REPORT_HISTORY_HEADERS = ["変更ID", "変更日時", "操作者LINEユーザーID", "操作"].concat(DAILY_REPORT_HEADERS);
+
+/** 本人の日報を新しい順に5件まで返す。本人確認はJARVISが行う。 */
+function listDailyReports(ss, data) {
+  const employeeId = String(data.employeeId || "").trim();
+  if (!employeeId) return output({ ok: false, error: "Invalid employee ID" });
+  const sheet = ss.getSheetByName(DAILY_REPORT_SHEET);
+  if (!sheet || sheet.getLastRow() < 2) return output({ ok: true, reports: [] });
+  if (!headersMatch(sheet, DAILY_REPORT_HEADERS)) return output({ ok: false, error: "Daily report sheet headers do not match" });
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, DAILY_REPORT_HEADERS.length).getDisplayValues();
+  return output({ ok: true, reports: rows.filter(row => row[3].trim() === employeeId).reverse().slice(0, 5)
+    .map(row => Object.fromEntries(DAILY_REPORT_KEYS.map((key, i) => [key, row[i]]))) });
+}
+
+/**
+ * 本人の日報を訂正・取消する。変更前の行を必ず履歴シートに残してから「03 日報」を変更する。
+ * 同じ変更IDの再送では履歴を増やさない。
+ */
+function changeDailyReport(ss, data) {
+  const changeId = String(data.changeId || "");
+  const reportId = String(data.reportId || "");
+  const employeeId = String(data.employeeId || "").trim();
+  const lineUserId = String(data.lineUserId || "");
+  const cancel = data.operation === "cancel";
+  const changes = data.report || {};
+  if (!changeId || !reportId || !employeeId || !lineUserId || !["correct", "cancel"].includes(data.operation) ||
+      (!cancel && ["workDate", "siteName", "workDetails", "startTime", "endTime"].some(key => !String(changes[key] || "").trim()))) {
+    return output({ ok: false, error: "Invalid daily report change" });
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet = ss.getSheetByName(DAILY_REPORT_SHEET);
+    if (!sheet) return output({ ok: true, found: false });
+    if (!headersMatch(sheet, DAILY_REPORT_HEADERS)) return output({ ok: false, error: "Daily report sheet headers do not match" });
+    let history = ss.getSheetByName(DAILY_REPORT_HISTORY_SHEET);
+    if (history && !headersMatch(history, DAILY_REPORT_HISTORY_HEADERS)) {
+      return output({ ok: false, error: "Daily report history headers do not match" });
+    }
+    const past = history ? history.getDataRange().getValues().slice(1).filter(row => String(row[4]) === reportId) : [];
+    const rows = sheet.getDataRange().getValues();
+    const index = rows.findIndex((row, i) => i > 0 && String(row[0]) === reportId && String(row[3]).trim() === employeeId);
+    if (index < 0) {
+      const cancelled = past.some(row => String(row[3]) === "取消" && String(row[7]).trim() === employeeId);
+      return output(cancelled ? { ok: true, found: true, changed: false, cancelled: true } : { ok: true, found: false });
+    }
+    // 後から別の変更が入っている場合、古い変更の再送で上書きしない。
+    const position = past.findIndex(row => String(row[0]) === changeId);
+    if (position >= 0 && position !== past.length - 1) return output({ ok: true, found: true, changed: false, cancelled: false });
+
+    if (!history) {
+      history = ss.insertSheet(DAILY_REPORT_HISTORY_SHEET);
+      history.getRange(1, 1, 1, DAILY_REPORT_HISTORY_HEADERS.length).setValues([DAILY_REPORT_HISTORY_HEADERS]);
+    }
+    // 時刻などが別の表示に変わらないよう、見えているままの値を残す。
+    const before = sheet.getRange(index + 1, 1, 1, DAILY_REPORT_HEADERS.length).getDisplayValues()[0];
+    appendRowOnce(history, [changeId, new Date(), lineUserId, cancel ? "取消" : "訂正"].concat(before));
+    if (cancel) {
+      sheet.deleteRow(index + 1);
+    } else {
+      const after = DAILY_REPORT_KEYS.slice(5).map(key =>
+        key === "breakMinutes" || key === "workerCount" ? Number(changes[key]) : String(changes[key] || "")
+      );
+      sheet.getRange(index + 1, 3).setValue(changes.workDate);
+      sheet.getRange(index + 1, 6, 1, after.length).setValues([after.map(escapeFormula)]);
+    }
+    return output({ ok: true, found: true, changed: true, cancelled: cancel });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function escapeFormula(value) {
+  return typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value;
+}
+
 const FINANCIAL_HEADERS = {
   "04 売上": ["売上ID", "日付", "現場ID", "現場名", "得意先", "内容", "税抜売上", "消費税", "税込売上", "請求ID", "備考", "登録日時"],
   "05 経費": ["経費ID", "日付", "現場ID", "現場名", "区分", "項目", "支払先", "税抜金額", "消費税", "税込金額", "支払方法", "領収書URL", "備考", "登録日時"]
@@ -305,10 +388,7 @@ function appendRowOnce(sheet, row) {
     const existing = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues().flat();
     if (existing.includes(String(row[0]))) return false;
   }
-  const safeRow = row.map(value =>
-    typeof value === "string" && /^\s*[=+\-@]/.test(value) ? "'" + value : value
-  );
-  sheet.getRange(lastRow + 1, 1, 1, safeRow.length).setValues([safeRow]);
+  sheet.getRange(lastRow + 1, 1, 1, row.length).setValues([row.map(escapeFormula)]);
   return true;
 }
 
