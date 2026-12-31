@@ -6,7 +6,7 @@ const { callJarvis, isConfigured } = require("./jarvis-client");
 const { PERIOD, toMonth, yen } = require("./line-summary");
 
 const PAGE_SIZE = 10;
-const PAGE = "(?:\\s*(\\d{1,3})ページ)?";
+const PAGE = "(?:\\s*(\\d{1,4})ページ)?";
 const LIST = new RegExp(`^(?:${PERIOD})?(売上|経費)の?一覧${PAGE}$`);
 const HELD = new RegExp(`^保留の?(?:売上|経費)?の?一覧${PAGE}$`);
 const NAMES = { sales: "売上", expense: "経費" };

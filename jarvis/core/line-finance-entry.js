@@ -2,7 +2,7 @@
 // Expenses and sales sent from the LINE bot. An administrator's entry is saved
 // directly. Other linked employees may only request an expense, which reaches
 // the expense sheet once an administrator approves it.
-const { SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate } = require("./financial-sheet-reader");
+const { SALES_SHEET, EXPENSE_SHEET, SALES_HEADERS, EXPENSE_HEADERS, parseDate, readFinancialRows } = require("./financial-sheet-reader");
 const { readAllRows } = require("./sheet-rows");
 
 const LINK_SHEET = "13 LINE連携";
@@ -117,6 +117,44 @@ async function reviewLineExpenseRequest({ input, callSheets }) {
   return { ok: true, found: found === true, changed: changed === true, status: status || "" };
 }
 
+const MAX_SUMMARY_SITES = 5;
+
+// The month's money by the same rules as the site profit, so that held rows stay out here too.
+// Returns null when a sheet cannot be read here as well as the Apps Script reads it: the script
+// knows a date from its value, while here it is only text in the sheet's own format.
+async function summarizeMoney(month, script, callSheets) {
+  const readKind = async (kind, sheetName, scriptTotal) => {
+    let rows;
+    try {
+      rows = readFinancialRows(await readAllRows((range) => callSheets("readRows", range), sheetName), kind);
+    } catch {
+      return { usable: !scriptTotal, total: null, rows: [] };
+    }
+    const inMonth = rows.filter((row) => !row.date || row.date.startsWith(month));
+    const ok = inMonth.filter((row) => row.status === "ok");
+    const count = (status) => inMonth.filter((row) => row.status === status).length;
+    const sum = (key) => ok.reduce((total, row) => total + row[key], 0);
+    const total = { count: ok.length, net: sum("amountYen"), gross: sum("grossYen"), skipped: count("unreadable"), held: count("held") };
+    return { usable: !scriptTotal || total.skipped <= scriptTotal.skipped, total, rows: ok };
+  };
+  const [sales, expenses] = await Promise.all([
+    readKind("sales", SALES_SHEET, script.sales), readKind("expense", EXPENSE_SHEET, script.expenses)
+  ]);
+  if (!sales.usable || !expenses.usable) return null;
+  const sites = new Map();
+  for (const [key, { rows }] of [["salesNet", sales], ["expenseNet", expenses]]) {
+    for (const row of rows) {
+      const name = row.siteName || row.siteId || "現場名なし";
+      if (!sites.has(name)) sites.set(name, { name, salesNet: 0, expenseNet: 0 });
+      sites.get(name)[key] += row.amountYen;
+    }
+  }
+  return {
+    sales: sales.total, expenses: expenses.total, siteCount: sites.size,
+    sites: [...sites.values()].sort((a, b) => b.salesNet - a.salesNet || b.expenseNet - a.expenseNet).slice(0, MAX_SUMMARY_SITES)
+  };
+}
+
 // Administrators get the whole company; everyone else only their own reports.
 async function summarizeMonth({ input, callSheets }) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(input?.month || "")) throw fail(400, "Invalid month");
@@ -125,7 +163,8 @@ async function summarizeMonth({ input, callSheets }) {
   const { ok, ...summary } = await callSheets("monthlySummary", link.isAdmin
     ? { month: input.month, adminLineUserId: input.lineUserId }
     : { month: input.month, employeeId: link.employeeId });
-  return { ok: true, scope: link.isAdmin ? "company" : "own", month: input.month, ...summary };
+  const money = link.isAdmin ? await summarizeMoney(input.month, summary, callSheets) : null;
+  return { ok: true, scope: link.isAdmin ? "company" : "own", month: input.month, ...summary, ...money };
 }
 
 module.exports = { requireLink, requireAdmin, readActiveLinks, listLineExpenseRequests, summarizeMonth, reviewLineExpenseRequest, saveLineFinanceEntry, buildRow, splitTax };

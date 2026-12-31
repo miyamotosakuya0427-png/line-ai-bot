@@ -87,7 +87,9 @@ const ENTRY_COLUMNS={
   expense:{sheet:EXPENSE_SHEET,headers:EXPENSE_HEADERS,id:"経費ID",net:"税抜金額",gross:"税込金額",item:"項目",partner:"支払先"}
 };
 // Every filled row with its row number in the sheet and whether it counts in the totals.
-// As in the tax check, a repeated ID or amounts that do not add up are "held".
+// As in the tax check, a repeated ID or amounts that do not add up are "held". Only the
+// first few rows with the same ID are named, so that a much repeated ID stays cheap.
+const MAX_SAME_ID_ROWS=5;
 function readFinancialRows(rawRows,kind) {
   const {sheet,headers,id,net,gross,item,partner}=ENTRY_COLUMNS[kind];
   const rows=kind==="sales"?withTaxColumn(rawRows):rawRows;
@@ -97,15 +99,20 @@ function readFinancialRows(rawRows,kind) {
   const rowsById=new Map();
   rows.forEach((row,index)=>{
     const value=index?text(row,id):"";
-    if (value) rowsById.set(value,[...(rowsById.get(value)||[]),index+1]);
+    if (!value) return;
+    if (!rowsById.has(value)) rowsById.set(value,{count:0,first:[]});
+    const same=rowsById.get(value);
+    same.count++;
+    if (same.first.length<=MAX_SAME_ID_ROWS) same.first.push(index+1);
   });
   return rows.map((row,index)=>({row,rowNumber:index+1})).slice(1).filter(({row})=>row.some(value=>String(value??"").trim())).map(({row,rowNumber})=>{
     const date=parseDate(cell(row,map,"日付"));
     const amountYen=parseSignedYen(cell(row,map,net)), taxYen=parseSignedYen(cell(row,map,"消費税")), grossYen=parseSignedYen(cell(row,map,gross));
-    const sameIdRows=(rowsById.get(text(row,id))||[]).filter(number=>number!==rowNumber);
+    const same=rowsById.get(text(row,id)), sameIdCount=same?same.count-1:0;
+    const sameIdRows=sameIdCount?same.first.filter(number=>number!==rowNumber).slice(0,MAX_SAME_ID_ROWS):[];
     const amountMismatch=amountYen!==null&&taxYen!==null&&grossYen!==null&&amountYen+taxYen!==grossYen;
-    const status=!date||amountYen===null||grossYen===null?"unreadable":sameIdRows.length||amountMismatch?"held":"ok";
-    return {row,rowNumber,date,amountYen,taxYen,grossYen,siteName:text(row,"現場名"),item:text(row,item),partner:text(row,partner),sameIdRows,amountMismatch,status};
+    const status=!date||amountYen===null||grossYen===null?"unreadable":sameIdCount||amountMismatch?"held":"ok";
+    return {row,rowNumber,date,amountYen,taxYen,grossYen,siteId:text(row,"現場ID"),siteName:text(row,"現場名"),item:text(row,item),partner:text(row,partner),sameIdRows,sameIdCount,amountMismatch,status};
   });
 }
 // Individual sales and expenses, and the function that names the site of a row.
