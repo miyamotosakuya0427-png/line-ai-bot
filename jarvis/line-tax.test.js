@@ -123,17 +123,34 @@ test("a sales sheet without a tax column can be read, and gets the column only b
   assert.equal((await app.say(ADMIN, "消費税の試算")).text, before);
   assert.equal(app.callScript({ action: "addSalesTaxColumn" }).ok, false, "not callable from outside");
 
-  // A column that did not go in cleanly is reported, and the copy stays.
-  const { insertColumnAfter } = app.sheets["04 売上"];
-  app.sheets["04 売上"].rows.splice(0, Infinity, ...old.map((row) => [...row]));
-  app.sheets["04 売上"].insertColumnAfter = (column) => { insertColumnAfter(column); app.sheets["04 売上"].rows[1][6] = 1; };
-  assert.throws(() => app.runScript("addSalesTaxColumn"), /売上の控え/);
-  app.sheets["04 売上"].insertColumnAfter = insertColumnAfter;
-
-  app.sheets["04 売上"].rows[0][7] = "";
+  // Stopped before the header was written: finished only while the sheet still equals the copy.
+  const sheet = app.sheets["04 売上"];
+  sheet.rows[0][7] = "";
   assert.match(app.runScript("previewSalesTaxColumn"), /途中で止まっています/);
+  sheet.rows[1][6] = 1;
+  for (let i = 0; i < 2; i++) assert.throws(() => app.runScript("addSalesTaxColumn"), /控えと違うため/, "running it again does not skip the check");
+  sheet.rows[1][6] = 1000;
+  sheet.rows[1][7] = 5;
+  assert.throws(() => app.runScript("addSalesTaxColumn"), /控えと違うため/, "the new column must be empty");
+  assert.equal(sheet.rows[0][7], "");
+  sheet.rows[1][7] = "";
   app.runScript("addSalesTaxColumn");
-  assert.deepEqual(app.sheets["04 売上"].rows[0], [...SALES_HEADERS]);
+  assert.deepEqual(sheet.rows[0], [...SALES_HEADERS]);
+
+  // A copy that is not complete stops it before anything changes.
+  sheet.rows.splice(0, Infinity, ...old.map((row) => [...row]));
+  const { copyTo } = sheet;
+  sheet.copyTo = (ss) => ({ setName: (name) => ss.insertSheet(name) });
+  assert.throws(() => app.runScript("addSalesTaxColumn"), /列を足していません/);
+  assert.deepEqual(sheet.rows, old);
+  sheet.copyTo = copyTo;
   app.sheets["04 売上"].rows[0][3] = "別の見出し";
   assert.throws(() => app.runScript("addSalesTaxColumn"), /変更しません/);
+});
+
+test("the column is added to a sales sheet that has only its header", async (t) => {
+  const app = await start(t);
+  app.sheets["04 売上"].rows.splice(0, Infinity, SALES_HEADERS.filter((name) => name !== "消費税"));
+  assert.match(app.runScript("addSalesTaxColumn"), /変更は不要/);
+  assert.deepEqual(app.sheets["04 売上"].rows, [[...SALES_HEADERS]]);
 });
