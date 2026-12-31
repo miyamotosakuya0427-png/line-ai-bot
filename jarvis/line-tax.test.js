@@ -13,8 +13,9 @@ const END = today.slice(5);
 const spoken = `${Number(END.slice(0, 2))}月${Number(END.slice(3))}日`;
 const current = fiscalYear(today, END);
 const previous = fiscalYear(today, END, true);
-const sale = (date, net, tax) => ["SA", date, "", "A邸", "", "工事", net, tax, net + tax, "", "", ""];
-const expense = (date, net, tax) => ["EX", date, "", "A邸", "材料費", "品", "", net, tax, net + tax, "", "", "", ""];
+let count = 0;
+const sale = (date, net, tax) => ["SA" + ++count, date, "", "A邸", "", "工事", net, tax, net + tax, "", "", ""];
+const expense = (date, net, tax) => ["EX" + ++count, date, "", "A邸", "材料費", "品", "", net, tax, net + tax, "", "", "", ""];
 
 async function start(t, sales = [], expenses = []) {
   const app = await startFlow(t, bot, { "04 売上": [[...SALES_HEADERS], ...sales], "05 経費": [[...EXPENSE_HEADERS], ...expenses] });
@@ -89,13 +90,13 @@ test("the closing day is not taken from the start of a period", async (t) => {
   assert.doesNotMatch((await app.say(ADMIN, "税務設定 決算日2月末 本則 年2回")).text, /月末の場合は/);
 });
 
-test("rows whose amounts may be wrong are shown apart from the estimate", async (t) => {
+test("rows with a repeated ID or a wrong amount are held out of the estimate, and shown apart", async (t) => {
   const row = (id, item, net, tax, gross) => [id, current.start, "", "A邸", "", item, net, tax, gross, "", "", ""];
   const app = await start(t, [row("S1", "ア", 1000, 100, 1100), row("S1", "イ", 2000, 200, 2200), row("S2", "ウ", 3000, 300, 9999), row("S3", "エ", 4000, "", 4400)]);
   await app.set(`税務設定 決算日${spoken} 本則課税 源泉年2回`);
   const { text } = await app.say(ADMIN, "消費税の試算");
-  assert.match(text, /売上の消費税:1,000円/, "they stay in the total");
-  assert.match(text, /同じIDが2回以上ある行:1件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*要確認の分:売上900円、経費0円/);
+  assert.match(text, /売上の消費税:400円/, "only the row without a written tax is counted");
+  assert.match(text, /同じIDが2回以上ある行:2件\n[\s\S]*税込と違う行:1件\n[\s\S]*差から計算した行:1件\n[\s\S]*入れていない消費税:売上600円\(3件\)、経費0円\(0件\)[\s\S]*要確認の分:売上400円、経費0円/);
 });
 
 test("a sales sheet without a tax column can be read, and gets the column only by hand", async (t) => {
@@ -120,6 +121,13 @@ test("a sales sheet without a tax column can be read, and gets the column only b
   assert.equal(app.sheets["04 売上"].rows[0].length, SALES_HEADERS.length, "only one column is added");
   assert.equal((await app.say(ADMIN, "消費税の試算")).text, before);
   assert.equal(app.callScript({ action: "addSalesTaxColumn" }).ok, false, "not callable from outside");
+
+  // A column that did not go in cleanly is reported, and the copy stays.
+  const { insertColumnAfter } = app.sheets["04 売上"];
+  app.sheets["04 売上"].rows.splice(0, Infinity, ...old.map((row) => [...row]));
+  app.sheets["04 売上"].insertColumnAfter = (column) => { insertColumnAfter(column); app.sheets["04 売上"].rows[1][6] = 1; };
+  assert.throws(() => app.runScript("addSalesTaxColumn"), /売上の控え/);
+  app.sheets["04 売上"].insertColumnAfter = insertColumnAfter;
 
   app.sheets["04 売上"].rows[0][7] = "";
   assert.match(app.runScript("previewSalesTaxColumn"), /途中で止まっています/);

@@ -1069,6 +1069,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
 if (require.main===module) {
   (async()=>{
     if (!TOKEN||Buffer.byteLength(TOKEN,"utf8")<32) throw new Error("JARVIS_API_TOKEN must be configured with at least 32 bytes.");
+    // The same value would give everyone with the general or bot token the owner's rights.
+    if (process.env.JARVIS_OWNER_TOKEN&&[TOKEN,process.env.JARVIS_LINE_BOT_TOKEN].includes(process.env.JARVIS_OWNER_TOKEN)) throw new Error("JARVIS_OWNER_TOKEN must differ from the other tokens.");
     let postgresPool=null;
     let jobStore=null,approvalStore=null;
     if(process.env.JARVIS_STORAGE_MODE==="postgres"){

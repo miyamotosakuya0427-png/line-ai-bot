@@ -180,6 +180,8 @@ const PAYMENT_PROBLEMS = {
   unreadable: "請求か入金のシートに読めない金額があります。スプレッドシートで確認してください。",
   changed: "確認している間に、この請求の入金済額が変わりました。もう一度「未入金」から選んでください。",
   mismatch: "この請求は、入金シートの合計が請求シートの入金済額より多くなっています。スプレッドシートで確認してください。",
+  unrepaired: "この入金は入金シートに記録済みですが、請求シートの入金済額・未入金額・状態が合っていません。登録し直さず、スプレッドシートで直してください。",
+  duplicatePayment: "同じ入金IDの行が、入金シートに2行以上あります。登録し直さず、スプレッドシートで確認してください。",
   conflict: "同じ入金IDで、内容の違う入金があります。もう一度「未入金」から選んでください。",
   over: "未入金の金額より多いため、登録しませんでした。"
 };
@@ -196,9 +198,11 @@ async function savePayment(draft, userId) {
   }
   if (drafts.get(key) === draft) drafts.delete(key);
   if (!result.saved) return { text: `入金を登録しませんでした。\n${PAYMENT_PROBLEMS[result.reason] || "内容を確認してください。"}`, choices: ["未入金"] };
+  // A payment sent again may have been followed by others, so the balance in the sheet is shown.
+  const left = result.outstandingYen ?? invoice.outstandingYen - payment.amountYen;
   return {
     text: `入金を登録しました。\n${invoiceTitle(invoice)} ${yen(payment.amountYen)}\n` +
-      (payment.amountYen === invoice.outstandingYen ? "この請求は入金済みになりました。" : `残りの未入金:${yen(invoice.outstandingYen - payment.amountYen)}`),
+      (left === 0 ? "この請求は入金済みになりました。" : `残りの未入金:${yen(left)}`),
     choices: ["未入金"]
   };
 }

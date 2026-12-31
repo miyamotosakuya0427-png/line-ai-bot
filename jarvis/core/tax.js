@@ -144,7 +144,7 @@ async function estimateConsumptionTax({ input, callSheets, now = () => new Date(
     unreadableCount: summary.issueCounts["読めない行"] || 0, unknownRateCount: summary.issueCounts["税率が不明"] || 0,
     duplicateCount: summary.issueCounts["重複の可能性"] || 0, duplicateIdCount: summary.issueCounts["IDの重複"] || 0,
     mismatchCount: summary.issueCounts["金額の不一致"] || 0, taxMissingCount: summary.issueCounts["消費税の記入なし"] || 0,
-    review: summary.review
+    review: summary.review, held: summary.held
   };
 }
 

@@ -541,11 +541,20 @@ function recordPayment(ss, data) {
     const allPayments = payments.getDataRange().getDisplayValues().slice(1);
     const paid = allPayments.filter(row => row[2].trim() === invoiceId);
     const sent = allPayments.filter(row => row[0] === paymentId);
-    if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date)) return refuse("conflict");
+    if (sent.some(row => row[2].trim() !== invoiceId || yenAmount(row[6]) !== amount || isoDate(ss, row[1]) !== data.date ||
+      String(row[7]).trim() !== String(data.method || "").trim())) return refuse("conflict");
+    if (sent.length > 1) return refuse("duplicatePayment");
     if (sent.length && received !== data.receivedYen) {
       const paidTotal = paid.reduce((sum, row) => sum + yenAmount(row[6]), 0);
       completeInvoice(invoices, index + 1, { gross: yenAmount(text("請求金額")), received: received, paidTotal: paidTotal, outstanding: outstanding, status: text("状態") });
-      return output({ ok: true, saved: true, duplicate: true });
+      // 直せたかを読み直して確かめ、合わないときは成功と返さない。
+      const now = invoices.getRange(index + 1, 1, 1, INVOICE_HEADERS.length).getDisplayValues()[0];
+      const value = name => String(now[column(name)]).trim();
+      const left = yenAmount(value("請求金額")) - yenAmount(value("入金済額"));
+      const leftShown = value("未入金額") ? yenAmount(value("未入金額")) : left;
+      if (!(left >= 0) || leftShown !== left || !(yenAmount(value("入金済額")) >= paidTotal) ||
+          isStaleStatus(value("状態"), left)) return refuse("unrepaired");
+      return output({ ok: true, saved: true, duplicate: true, outstandingYen: left });
     }
     const otherTotal = paid.filter(row => row[0] !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
     if (![received, outstanding, otherTotal].every(Number.isFinite)) return refuse("unreadable");
@@ -577,6 +586,11 @@ function recordPayment(ss, data) {
   }
 }
 
+/** 状態が残高と合わないか。手で書いた別の言葉は、そのままでよい。 */
+function isStaleStatus(status, left) {
+  return ["", "未入金", "一部入金", "入金済"].includes(status) && status !== (left === 0 ? "入金済" : "一部入金");
+}
+
 /**
  * 入金済額が数式のシートで、入金の追記後に中断すると、未入金額と状態だけが古いまま残る。
  * 入金済額が入金シートの合計と一致するときだけ、残りの欄を合わせる。数式の欄は書き換えない。
@@ -585,8 +599,7 @@ function completeInvoice(invoices, rowNumber, now) {
   const left = now.gross - now.received;
   if (!Number.isFinite(left) || left < 0 || now.received !== now.paidTotal) return;
   const status = left === 0 ? "入金済" : "一部入金";
-  const isStale = ["", "未入金", "一部入金", "入金済"].includes(now.status) && now.status !== status;
-  if (now.outstanding === left && !isStale) return;
+  if (now.outstanding === left && !isStaleStatus(now.status, left)) return;
   const first = INVOICE_HEADERS.indexOf("未入金額") + 1;
   const formulas = invoices.getRange(rowNumber, first, 1, 2).getFormulas()[0];
   [left, status].forEach((value, i) => { if (!formulas[i]) invoices.getRange(rowNumber, first + i).setValue(value); });
@@ -933,7 +946,10 @@ function addSalesTaxColumn() {
       const column = FINANCIAL_HEADERS["04 売上"].indexOf("消費税") + 1;
       if (plan === "add") {
         sheet.copyTo(ss).setName("売上の控え " + Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), "yyyyMMdd-HHmmss"));
+        const before = sheet.getDataRange().getDisplayValues();
         sheet.insertColumnAfter(column - 1);
+        const after = sheet.getDataRange().getDisplayValues().map(row => row.filter((_, i) => i !== column - 1));
+        if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error("列を足した後の内容が、足す前と違います。「売上の控え」シートと比べてください。");
       }
       sheet.getRange(1, column).setValue("消費税");
     }

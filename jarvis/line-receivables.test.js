@@ -198,12 +198,13 @@ test("a payment cut off in a sheet that totals received amounts by formula is co
   }
   assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1100000, "未入金"], "a different payment repairs nothing");
   assert.deepEqual(app.invoices()[1].slice(10, 13), [0, 1000, "未入金"]);
-  assert.equal(app.callScript(payment).duplicate, true);
+  assert.equal(app.callScript({ ...payment, method: "現金" }).reason, "conflict");
+  assert.deepEqual([app.callScript(payment)].map((r) => [r.saved, r.duplicate, r.outstandingYen]), [[true, true, 1099900]]);
   assert.deepEqual(app.invoices()[0].slice(10, 13), [100, 1099900, "一部入金"]);
   assert.equal(app.payments().length, 1);
   // When the received amount and the payment sheet disagree, nothing is guessed.
   app.invoices()[0].splice(10, 3, 300, 1100000, "未入金");
-  app.callScript(payment);
+  assert.deepEqual([app.callScript(payment)].map((r) => [r.saved, r.reason]), [[false, "unrepaired"]]);
   assert.deepEqual(app.invoices()[0].slice(10, 13), [300, 1100000, "未入金"]);
 });
 
@@ -214,5 +215,28 @@ test("invoices with a repeated ID or a balance that does not add up are left out
   const { text, choices } = await app.say(ADMIN, "未入金");
   assert.match(text, /未入金:1件 600円[\s\S]*金額を読めず、入っていない請求:1件[\s\S]*合計に入れていない請求:4件/);
   assert.equal(choices.length, 1);
+  // The JARVIS screen gives the same total.
+  const rows = app.sheets["09 請求"].rows.filter((r) => r[9] !== "不明");
+  const paid = (id, invoice, amount) => [id, day(0), invoice, "", "", "", amount, "", "", ""];
+  const screen = readReceivablesSheets({ invoiceRows: [...rows, row("I-5", 100, 200, "")], asOfDate: day(0),
+    paymentRows: [[...PAYMENT_HEADERS], paid("P-1", "I-1", 400), paid("P-2", "I-3", 50), paid("P-2", "I-9", 5)] });
+  assert.deepEqual([screen.invoiceCount, screen.outstandingYen - 50, screen.heldInvoiceCount, screen.duplicatePaymentIdCount, screen.orphanPaymentCount, screen.paymentReconciliationDifferenceYen],
+    [2, 600, 4, 1, 1, 5]);
+  assert.match(screen.note, /4件は、合計に入れていません/);
   assert.match((await app.say(ADMIN, "入金する請求 I-3")).text, /シートの確認が必要/);
+});
+
+test("a payment sent again after another one shows the balance in the sheet, and is refused when recorded twice", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  await app.choose();
+  await app.say(ADMIN, "入金 今日 100円");
+  app.loseNextResponse();
+  assert.match((await app.say(ADMIN, "入金を登録")).text, /確認できませんでした/);
+  const other = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-2", invoiceId: app.invoices()[0][0], date: day(0), amountYen: 200, receivedYen: 100 };
+  assert.equal(app.callScript(other).saved, true);
+  assert.match((await app.say(ADMIN, "入金を登録")).text, /残りの未入金:1,099,700円/);
+  assert.equal(app.payments().length, 2);
+  app.sheets["10 入金"].rows.push([...app.payments()[1]]);
+  assert.equal(app.callScript(other).reason, "duplicatePayment");
 });
