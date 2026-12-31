@@ -24,6 +24,7 @@ function makeSheet(rows) {
   return {
     rows,
     writes: [],
+    formulas: {}, // "row,column" to a formula; its shown value stays in rows
     getLastRow: () => rows.length,
     getLastColumn: () => Math.max(...rows.map((row) => row.length)),
     getDataRange: () => ({
@@ -38,6 +39,8 @@ function makeSheet(rows) {
       return {
         getDisplayValues: () => Array.from({ length: height }, (_, r) =>
           Array.from({ length: width }, (_, c) => String(rows[row - 1 + r]?.[column - 1 + c] ?? ""))),
+        getFormulas: () => Array.from({ length: height }, (_, r) =>
+          Array.from({ length: width }, (_, c) => this.formulas[`${row + r},${column + c}`] || "")),
         setValue: (value) => { rows[row - 1][column - 1] = store(value); },
         setValues: (values) => {
           this.writes.push(values);
