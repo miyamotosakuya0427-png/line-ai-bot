@@ -1,767 +1,322 @@
-const http = require("http");
+"use strict";
 
-const crypto = require("crypto");
+const http = require("node:http");
+const crypto = require("node:crypto");
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT || 3000);
+const MAX_BODY_BYTES = 1024 * 1024;
+// LINE reply tokens last about one minute, so leave room for the reply itself.
+const OPENAI_TIMEOUT_MS = 45_000;
+const LINE_TIMEOUT_MS = 10_000;
+const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_DEDUPE_ENTRIES = 10_000;
+const DEFAULT_USER_DAILY_LIMIT = 50;
+const DEFAULT_TOTAL_DAILY_LIMIT = 500;
+const recentEvents = new Map();
+const pendingWork = new Set();
+const usage = { day: "", total: 0, bySender: new Map() };
 
-/* =====================================================
+function verifySignature(body, signature, secret = process.env.LINE_CHANNEL_SECRET) {
+  if (!secret || typeof signature !== "string" || !signature) return false;
+  const expected = crypto.createHmac("sha256", secret).update(body).digest();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(signature)) return false;
+  const supplied = Buffer.from(signature, "base64");
+  if (supplied.toString("base64") !== signature) return false;
+  return supplied.length === expected.length &&
+    crypto.timingSafeEqual(supplied, expected);
+}
 
-   OpenAI
+async function readRequestBody(req, maxBytes = MAX_BODY_BYTES) {
+  const chunks = [];
+  let size = 0;
+  // Keep the socket open when the limit is hit so the 413 response can be sent.
+  const source = typeof req.iterator === "function"
+    ? req.iterator({ destroyOnReturn: false })
+    : req;
+  for await (const chunk of source) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      const error = new Error("Request body too large");
+      error.statusCode = 413;
+      throw error;
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 
-===================================================== */
+function extractOutputText(data) {
+  if (typeof data?.output_text === "string" && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+  for (const item of data?.output || []) {
+    for (const content of item?.content || []) {
+      if (content?.type === "output_text" && typeof content.text === "string" && content.text.trim()) {
+        return content.text.trim();
+      }
+    }
+  }
+  return "";
+}
 
 async function getAIReply(message) {
-
   const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new Error("OpenAI is not configured");
 
-  if (!apiKey) {
+  const response = await fetch("https://api.openai.com/v1/responses", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + apiKey
+    },
+    body: JSON.stringify({
+      model: process.env.OPENAI_MODEL || "gpt-5.6-luna",
+      input: [{
+        role: "user",
+        content: [{ type: "input_text", text: message }]
+      }]
+    }),
+    signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS)
+  });
 
-    throw new Error("OPENAI_API_KEY が設定されていません");
-
+  if (!response.ok) {
+    console.error("OpenAI API request failed", { status: response.status });
+    throw new Error("OpenAI API request failed");
   }
-
-  const response = await fetch(
-
-    "https://api.openai.com/v1/responses",
-
-    {
-
-      method: "POST",
-
-      headers: {
-
-        "Content-Type": "application/json",
-
-        "Authorization": `Bearer ${apiKey}`
-
-      },
-
-      body: JSON.stringify({
-
-        model: "gpt-5.6-luna",
-
-        input: [
-
-          {
-
-            role: "user",
-
-            content: [
-
-              {
-
-                type: "input_text",
-
-                text: message
-
-              }
-
-            ]
-
-          }
-
-        ]
-
-      })
-
-    }
-
-  );
 
   const data = await response.json();
-
-  console.log(
-
-    "OpenAI STATUS:",
-
-    response.status
-
-  );
-
-  console.log(
-
-    "OpenAI RESPONSE:",
-
-    JSON.stringify(data)
-
-  );
-
-  /* ---------------------------------------------
-
-     OpenAI APIエラー
-
-  --------------------------------------------- */
-
-  if (!response.ok) {
-
-    console.error(
-
-      "OpenAI API ERROR:",
-
-      JSON.stringify(data)
-
-    );
-
-    throw new Error(
-
-      data?.error?.message ||
-
-      "OpenAI API error"
-
-    );
-
-  }
-
-  /* ---------------------------------------------
-
-     ① 新しいResponses APIのoutput_text
-
-  --------------------------------------------- */
-
-  if (
-
-    typeof data.output_text === "string" &&
-
-    data.output_text.trim()
-
-  ) {
-
-    return data.output_text.trim();
-
-  }
-
-  /* ---------------------------------------------
-
-     ② output → message → content → text
-
-  --------------------------------------------- */
-
-  if (Array.isArray(data.output)) {
-
-    for (const outputItem of data.output) {
-
-      if (
-
-        outputItem &&
-
-        outputItem.type === "message" &&
-
-        Array.isArray(outputItem.content)
-
-      ) {
-
-        for (const contentItem of outputItem.content) {
-
-          if (
-
-            contentItem &&
-
-            contentItem.type === "output_text" &&
-
-            typeof contentItem.text === "string"
-
-          ) {
-
-            if (contentItem.text.trim()) {
-
-              return contentItem.text.trim();
-
-            }
-
-          }
-
-        }
-
-      }
-
-    }
-
-  }
-
-  /* ---------------------------------------------
-
-     ③ 念のためoutput全体からtextを探す
-
-  --------------------------------------------- */
-
-  if (Array.isArray(data.output)) {
-
-    for (const outputItem of data.output) {
-
-      if (
-
-        outputItem &&
-
-        Array.isArray(outputItem.content)
-
-      ) {
-
-        for (const contentItem of outputItem.content) {
-
-          if (
-
-            contentItem &&
-
-            typeof contentItem.text === "string" &&
-
-            contentItem.text.trim()
-
-          ) {
-
-            return contentItem.text.trim();
-
-          }
-
-        }
-
-      }
-
-    }
-
-  }
-
-  /* ---------------------------------------------
-
-     回答が見つからない
-
-  --------------------------------------------- */
-
-  console.error(
-
-    "OpenAIの回答テキストを取得できませんでした:",
-
-    JSON.stringify(data)
-
-  );
-
-  throw new Error(
-
-    "OpenAI response text not found"
-
-  );
-
+  const answer = extractOutputText(data);
+  if (!answer) throw new Error("OpenAI returned no text");
+  return answer;
 }
 
-/* =====================================================
+async function replyToLINE(replyToken, text) {
+  const accessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  if (!accessToken) throw new Error("LINE is not configured");
 
-   LINE署名確認
+  const replyText = String(text || "").trim().slice(0, 5000) ||
+    "申し訳ありません。回答を取得できませんでした。";
 
-===================================================== */
+  const response = await fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + accessToken
+    },
+    body: JSON.stringify({
+      replyToken,
+      messages: [{ type: "text", text: replyText }]
+    }),
+    signal: AbortSignal.timeout(LINE_TIMEOUT_MS)
+  });
 
-function verifySignature(body, signature) {
+  if (!response.ok) {
+    console.error("LINE reply failed", { status: response.status });
+    throw new Error("LINE reply failed");
+  }
+}
 
-  const secret = process.env.LINE_CHANNEL_SECRET;
+function claimEvent(eventId, now = Date.now()) {
+  if (!eventId) return true;
+  for (const [key, expiresAt] of recentEvents) {
+    if (expiresAt <= now) recentEvents.delete(key);
+  }
+  if (recentEvents.has(eventId)) return false;
+  if (recentEvents.size >= MAX_DEDUPE_ENTRIES) {
+    const oldest = recentEvents.keys().next().value;
+    if (oldest) recentEvents.delete(oldest);
+  }
+  recentEvents.set(eventId, now + DEDUPE_TTL_MS);
+  return true;
+}
 
-  if (!secret) {
+function allowedUserIds() {
+  return new Set((process.env.LINE_ALLOWED_USER_IDS || "")
+    .split(",").map((id) => id.trim()).filter(Boolean));
+}
 
-    console.error(
+// With no allowlist configured every sender may use the bot (existing behavior).
+function isAllowedSender(source) {
+  const allowed = allowedUserIds();
+  return allowed.size === 0 || allowed.has(source?.userId);
+}
 
-      "LINE_CHANNEL_SECRET が設定されていません"
+function dailyLimit(name, fallback) {
+  const raw = (process.env[name] || "").trim();
+  return /^\d+$/.test(raw) ? Number(raw) : fallback;
+}
 
-    );
-
+// Counts are per process and reset at midnight in Japan or on restart.
+function consumeDailyQuota(source, now = Date.now()) {
+  const day = new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  if (usage.day !== day) {
+    usage.day = day;
+    usage.total = 0;
+    usage.bySender.clear();
+  }
+  const sender = source?.userId || source?.groupId || source?.roomId || "unknown";
+  const count = usage.bySender.get(sender) || 0;
+  if (count >= dailyLimit("LINE_DAILY_LIMIT", DEFAULT_USER_DAILY_LIMIT) ||
+      usage.total >= dailyLimit("LINE_DAILY_TOTAL_LIMIT", DEFAULT_TOTAL_DAILY_LIMIT)) {
     return false;
-
   }
-
-  const hash = crypto
-
-    .createHmac(
-
-      "sha256",
-
-      secret
-
-    )
-
-    .update(body)
-
-    .digest("base64");
-
-  return hash === signature;
-
+  usage.bySender.set(sender, count + 1);
+  usage.total += 1;
+  return true;
 }
 
-/* =====================================================
+function unregisteredMessage(source) {
+  const text = "このアカウントは未登録のため利用できません。";
+  // Do not post a member's ID into a group or room.
+  return source?.type === "user" && source.userId
+    ? text + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
+    : text;
+}
 
-   LINEへ返信
-
-===================================================== */
-
-async function replyToLINE(
-
-  replyToken,
-
-  text
-
-) {
-
-  const accessToken =
-
-    process.env.LINE_CHANNEL_ACCESS_TOKEN;
-
-  if (!accessToken) {
-
-    throw new Error(
-
-      "LINE_CHANNEL_ACCESS_TOKEN が設定されていません"
-
-    );
-
+async function processEvent(event) {
+  if (event?.type !== "message" || event?.message?.type !== "text" || !event.replyToken) {
+    return;
   }
 
-  const replyText =
+  const eventId = event.webhookEventId;
+  if (!claimEvent(eventId)) {
+    console.info("Duplicate LINE event ignored");
+    return;
+  }
 
-    String(text || "")
-
-      .trim()
-
-      .slice(0, 5000);
-
-  const response = await fetch(
-
-    "https://api.line.me/v2/bot/message/reply",
-
-    {
-
-      method: "POST",
-
-      headers: {
-
-        "Content-Type": "application/json",
-
-        "Authorization":
-
-          `Bearer ${accessToken}`
-
-      },
-
-      body: JSON.stringify({
-
-        replyToken: replyToken,
-
-        messages: [
-
-          {
-
-            type: "text",
-
-            text:
-
-              replyText ||
-
-              "申し訳ありません。回答を取得できませんでした。"
-
-          }
-
-        ]
-
-      })
-
+  try {
+    const message = String(event.message.text || "").trim();
+    if (!message) return;
+    if (!isAllowedSender(event.source)) {
+      console.info("Unregistered LINE sender rejected");
+      await replyToLINE(event.replyToken, unregisteredMessage(event.source));
+      return;
     }
-
-  );
-
-  const data = await response.text();
-
-  console.log(
-
-    "LINE STATUS:",
-
-    response.status
-
-  );
-
-  console.log(
-
-    "LINE RESPONSE:",
-
-    data
-
-  );
-
-  if (!response.ok) {
-
-    throw new Error(
-
-      `LINE API error: ${response.status} ${data}`
-
-    );
-
+    if (!consumeDailyQuota(event.source)) {
+      console.warn("Daily LINE AI limit reached");
+      await replyToLINE(event.replyToken, "本日の利用上限に達しました。明日またお試しください。");
+      return;
+    }
+    const answer = await getAIReply(message);
+    await replyToLINE(event.replyToken, answer);
+    console.info("LINE event processed", { type: event.type });
+  } catch (error) {
+    console.error("LINE event processing failed", {
+      name: error?.name || "Error"
+    });
+    try {
+      await replyToLINE(
+        event.replyToken,
+        "申し訳ありません。AIの回答処理中にエラーが発生しました。時間をおいて再度お試しください。"
+      );
+    } catch (replyError) {
+      console.error("LINE fallback reply failed", {
+        name: replyError?.name || "Error"
+      });
+    }
   }
-
-  return data;
-
 }
 
-/* =====================================================
+// Reply tokens expire quickly, so one slow answer must not hold up other senders.
+async function processEvents(events) {
+  await Promise.all(events.map(processEvent));
+}
 
-   HTTPサーバー
-
-===================================================== */
-
-const server = http.createServer(
-
-  (req, res) => {
-
-    /* ---------------------------------------------
-
-       GET
-
-    --------------------------------------------- */
+function createServer() {
+  return http.createServer(async (req, res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "no-store");
 
     if (req.method === "GET") {
-
-      res.writeHead(
-
-        200,
-
-        {
-
-          "Content-Type":
-
-            "text/plain; charset=utf-8"
-
-        }
-
-      );
-
-      res.end(
-
-        "株式会社One LINE AI Bot is running"
-
-      );
-
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("株式会社One LINE AI Bot is running");
       return;
-
     }
 
-    /* ---------------------------------------------
-
-       POST /webhook 以外
-
-    --------------------------------------------- */
-
-    if (
-
-      req.method !== "POST" ||
-
-      req.url !== "/webhook"
-
-    ) {
-
+    if (req.method !== "POST" || req.url !== "/webhook") {
       res.writeHead(404);
-
       res.end("Not Found");
-
       return;
-
     }
 
-    /* ---------------------------------------------
-
-       POST本文取得
-
-    --------------------------------------------- */
-
-    let body = "";
-
-    req.on(
-
-      "data",
-
-      chunk => {
-
-        body += chunk.toString();
-
-        /* LINE webhookのサイズ制限対策 */
-
-        if (body.length > 1000000) {
-
-          req.destroy();
-
-          return;
-
-        }
-
+    try {
+      const body = await readRequestBody(req);
+      const signature = req.headers["x-line-signature"];
+      if (!verifySignature(body, signature)) {
+        res.writeHead(401);
+        res.end("Unauthorized");
+        return;
       }
 
-    );
-
-    req.on(
-
-      "end",
-
-      async () => {
-
-        try {
-
-          /* ---------------------------------------
-
-             LINE署名確認
-
-          --------------------------------------- */
-
-          const signature =
-
-            req.headers["x-line-signature"];
-
-          if (
-
-            !signature ||
-
-            !verifySignature(
-
-              body,
-
-              signature
-
-            )
-
-          ) {
-
-            console.error(
-
-              "LINE signature verification failed"
-
-            );
-
-            res.writeHead(401);
-
-            res.end("Unauthorized");
-
-            return;
-
-          }
-
-          /* ---------------------------------------
-
-             LINEにはすぐ200を返す
-
-          --------------------------------------- */
-
-          res.writeHead(
-
-            200,
-
-            {
-
-              "Content-Type":
-
-                "text/plain; charset=utf-8"
-
-            }
-
-          );
-
-          res.end("OK");
-
-          /* ---------------------------------------
-
-             JSON解析
-
-          --------------------------------------- */
-
-          const data =
-
-            JSON.parse(body);
-
-          console.log(
-
-            "LINE WEBHOOK:",
-
-            JSON.stringify(data)
-
-          );
-
-          /* ---------------------------------------
-
-             イベント処理
-
-          --------------------------------------- */
-
-          for (
-
-            const event
-
-            of data.events || []
-
-          ) {
-
-            /* -------------------------------------
-
-               テキストメッセージだけ処理
-
-            ------------------------------------- */
-
-            if (
-
-              event.type !== "message" ||
-
-              !event.message ||
-
-              event.message.type !== "text"
-
-            ) {
-
-              continue;
-
-            }
-
-            const userMessage =
-
-              event.message.text;
-
-            console.log(
-
-              "LINE MESSAGE:",
-
-              userMessage
-
-            );
-
-            /* -------------------------------------
-
-               replyToken確認
-
-            ------------------------------------- */
-
-            if (!event.replyToken) {
-
-              console.error(
-
-                "replyToken がありません"
-
-              );
-
-              continue;
-
-            }
-
-            /* -------------------------------------
-
-               AI回答取得
-
-            ------------------------------------- */
-
-            try {
-
-              const aiReply =
-
-                await getAIReply(
-
-                  userMessage
-
-                );
-
-              console.log(
-
-                "AI REPLY:",
-
-                aiReply
-
-              );
-
-              /* -----------------------------------
-
-                 LINE返信
-
-              ----------------------------------- */
-
-              await replyToLINE(
-
-                event.replyToken,
-
-                aiReply
-
-              );
-
-              console.log(
-
-                "LINEへの返信成功"
-
-              );
-
-            } catch (error) {
-
-              console.error(
-
-                "AI PROCESSING ERROR:",
-
-                error
-
-              );
-
-              /* -----------------------------------
-
-                 エラー時もLINEへ通知
-
-              ----------------------------------- */
-
-              try {
-
-                await replyToLINE(
-
-                  event.replyToken,
-
-                  "申し訳ありません。AIの回答処理中にエラーが発生しました。"
-
-                );
-
-              } catch (lineError) {
-
-                console.error(
-
-                  "LINE ERROR:",
-
-                  lineError
-
-                );
-
-              }
-
-            }
-
-          }
-
-        } catch (error) {
-
-          console.error(
-
-            "SERVER ERROR:",
-
-            error
-
-          );
-
-        }
-
+      let payload;
+      try {
+        payload = JSON.parse(body.toString("utf8"));
+      } catch {
+        res.writeHead(400);
+        res.end("Invalid JSON");
+        return;
       }
 
-    );
+      if (!payload || !Array.isArray(payload.events)) {
+        res.writeHead(400);
+        res.end("Invalid webhook payload");
+        return;
+      }
 
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("OK");
+
+      console.info("LINE webhook accepted", {
+        eventCount: payload.events.length
+      });
+
+      const work = processEvents(payload.events).catch((error) => {
+        console.error("Webhook background processing failed", {
+          name: error?.name || "Error"
+        });
+      }).finally(() => pendingWork.delete(work));
+      pendingWork.add(work);
+    } catch (error) {
+      if (res.headersSent) return;
+      const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
+      res.writeHead(status, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Connection": "close"
+      });
+      res.end(status === 413 ? "Payload Too Large" : "Request Failed");
+      console.error("Webhook request rejected", { status });
+    }
+  });
+}
+
+if (require.main === module) {
+  for (const name of ["OPENAI_API_KEY", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"]) {
+    if (!process.env[name]) console.error(name + " is not set");
   }
-
-);
-
-/* =====================================================
-
-   サーバー起動
-
-===================================================== */
-
-server.listen(
-
-  PORT,
-
-  () => {
-
-    console.log(
-
-      `Server running on port ${PORT}`
-
-    );
-
+  if (allowedUserIds().size === 0) {
+    console.warn("LINE_ALLOWED_USER_IDS is not set: anyone who can message this account can use the AI");
   }
+  const server = createServer();
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 15_000;
+  server.keepAliveTimeout = 5_000;
+  server.listen(PORT, "0.0.0.0", () => {
+    console.info("LINE AI Bot running on port " + PORT);
+  });
+  // Finish replies already in progress before a deploy or restart stops the process.
+  const shutdown = () => server.close(async () => {
+    await Promise.allSettled([...pendingWork]);
+    process.exit(0);
+  });
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+}
 
-);
+module.exports = {
+  createServer,
+  verifySignature,
+  readRequestBody,
+  extractOutputText,
+  claimEvent,
+  consumeDailyQuota
+};
