@@ -78,7 +78,7 @@ test("a site name shared by several site IDs is pointed out, because its costs c
   assert.match(text, /・Ａ邸 ⚠算定保留\n[^・]*計算できません\n ⚠ 同じ名前の現場IDが複数あり/);
   assert.doesNotMatch(text.match(/・Ａ邸[^・]*/)[0], /残り\d|%/);
   await app.set("予算 A邸 1万円");
-  assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・Ａ邸 ⚠予算超過\n[^・]*少なくとも10,000円の超過/);
+  assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・Ａ邸 ⚠予算超過\n[^・]*分かっている分だけで10,000円の超過/);
   assert.equal(text.match(/現場IDが複数/g).length, 1);
 });
 
@@ -86,5 +86,11 @@ test("an expense entered twice does not use up the budget, and is pointed out", 
   const twice = expense("2026-12-01", "A邸", 70000);
   const app = await start(t, [twice, [...twice], expense("2026-12-02", "A邸", 10000)]);
   await app.set("予算 A邸 10万円");
-  assert.match((await app.say(ADMIN, "予算一覧")).text, /のうち30,000円\(30%\)[\s\S]*入れていない経費:2件 140,000円/);
+  await app.set("予算 B邸 10万円");
+  const { text } = await app.say(ADMIN, "予算一覧");
+  assert.match(text, /2件、算定保留1件\n[\s\S]*入れていない経費:2件 140,000円/);
+  assert.match(text, /・A邸 ⚠算定保留\n 予算100,000円\n 分かっている分:経費10,000円 \+ 人件費20,000円\n 残りと割合は計算できません\n ⚠ 保留の経費2件 140,000円が入っていません/);
+  assert.match(text, /・B邸\n[^・]*残り100,000円/, "other sites are not affected");
+  await app.set("予算 A邸 2万円");
+  assert.match((await app.say(ADMIN, "予算一覧")).text, /うち超過1件\n[\s\S]*・A邸 ⚠予算超過\n[^・]*分かっている分だけで10,000円の超過\n ⚠ 保留の経費2件/);
 });

@@ -81,11 +81,13 @@ async function listBudgets(page, userId) {
   if (!sites.length) return { text: page > 1 ? "このページに予算はありません。" : `登録済みの予算はありません。\n\n${HELP}` };
   const lines = sites.map((site) => {
     const left = site.budgetYen - site.usedYen;
-    if (site.ambiguous) {
+    const held = site.heldExpense;
+    if (site.ambiguous || held) {
       return [
         `・${site.name}${left < 0 ? " ⚠予算超過" : " ⚠算定保留"}`, ` 予算${yen(site.budgetYen)}`, ` 分かっている分:経費${yen(site.expenseYen)} + 人件費${yen(site.laborYen)}`,
-        left < 0 ? ` 少なくとも${yen(-left)}の超過` : " 残りと割合は計算できません",
-        " ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"
+        left < 0 ? ` 分かっている分だけで${yen(-left)}の超過` : " 残りと割合は計算できません",
+        ...(site.ambiguous ? [" ⚠ 同じ名前の現場IDが複数あり、IDの付いた経費は入っていません"] : []),
+        ...(held ? [` ⚠ 保留の経費${held.count}件 ${yen(held.yen)}が入っていません(IDの重複か金額の不一致)`] : [])
       ].join("\n");
     }
     // Rounded down, so that 100% is not shown before the budget is used up.
