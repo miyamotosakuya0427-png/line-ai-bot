@@ -2,7 +2,7 @@
 // Correcting and cancelling daily reports, from the LINE bot to the spreadsheet.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startFlow, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
+const { startFlow, ADMIN, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
 const bot = require("../line-daily-report");
 
 const HISTORY = "16 日報変更履歴";
@@ -80,7 +80,7 @@ test("people cannot see, correct or cancel another person's report", async (t) =
   const response = await fetch(process.env.JARVIS_BASE_URL + "/v1/line-bot/daily-reports/change", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.JARVIS_LINE_BOT_TOKEN },
-    body: JSON.stringify({ lineUserId: OTHER, operation: "cancel", reportId, changeId: "DC-" + reportId.slice(3) })
+    body: JSON.stringify({ lineUserId: OTHER, operation: "cancel", reportId, changeId: "DC-" + reportId.slice(3), version: "1:1" })
   });
   assert.equal((await response.json()).found, false);
   assert.equal(app.reports().length, 1);
@@ -125,4 +125,68 @@ test("dates and times are read even when Sheets displays them differently", asyn
   const row = app.sheets["03 日報"].rows[1];
   [row[2], row[7], row[8]] = ["2026/12/30", "8:00:00", "17:00:00"];
   assert.match((await app.say(STAFF, "日報一覧")).text, /2026-12-30 A邸\n08:00〜17:00/);
+});
+
+test("an administrator can find and correct or cancel anyone's report", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  await app.submit(OTHER, { siteName: "B邸" });
+  const list = await app.say(ADMIN, "日報一覧");
+  assert.match(list.text, /全員の日報:2件[\s\S]*B邸\n記入者:社員C[\s\S]*A邸\n記入者:社員B/);
+  assert.match((await app.pick(ADMIN, "2を訂正")).text, /記入者:社員B/);
+  assert.match((await app.correct(ADMIN, { workerCount: 5 })).text, /記入者:社員B[\s\S]*人数:3 → 5/);
+  assert.match((await app.say(ADMIN, "日報の訂正を確定")).text, /訂正しました/);
+  assert.deepEqual([app.reports()[0][4], app.reports()[0][10]], ["社員B", 5], "the author stays the same");
+  await app.pick(ADMIN, "1を取消");
+  assert.match((await app.say(ADMIN, "日報の取消を確定")).text, /取り消しました/);
+  assert.deepEqual(app.reports().map((row) => row[5]), ["A邸"]);
+  assert.deepEqual(app.history().map((row) => [row[2], row[3]]), [[ADMIN, "訂正"], [ADMIN, "取消"]]);
+});
+
+test("old reports are found by page, date, month, name and site", async (t) => {
+  const app = await start(t);
+  for (let day = 10; day < 22; day++) await app.submit(STAFF, { workDate: "2025-10-" + day, siteName: "現場" + day });
+  await app.submit(OTHER, { workDate: "2025-10-15", siteName: "B邸" });
+  app.sheets["03 日報"].rows[1][0] = "DR-1";
+  const first = await app.say(STAFF, "日報一覧");
+  assert.match(first.text, /あなたの日報:12件\(1ページ目\)[\s\S]*現場21[\s\S]*現場17/);
+  assert.deepEqual(first.choices.slice(10), [{ label: "次の5件", text: "日報一覧 2ページ" }]);
+  const last = await app.say(STAFF, "日報一覧 2025年10月 3ページ");
+  assert.match(last.text, /1\. 2025-10-11[\s\S]*2\. 2025-10-10/);
+  assert.deepEqual(last.choices.at(-1), { label: "前の5件", text: "日報一覧 2025年10月 2ページ" });
+  assert.match((await app.say(STAFF, last.choices[2].text)).text, /この日報を訂正します[\s\S]*現場10/, "short old IDs work");
+
+  const total = async (user, message) => Number(/:(\d+)件/.exec((await app.say(user, message)).text)?.[1] || 0);
+  assert.equal(await total(ADMIN, "日報一覧 2025/10/15"), 2);
+  assert.equal(await total(STAFF, "日報一覧 ２０２５年１０月１５日"), 1);
+  assert.equal(await total(ADMIN, "日報一覧 社員Cさん"), 1);
+  assert.equal(await total(ADMIN, "日報一覧 2025年10月 現場1"), 10);
+  assert.equal(await total(STAFF, "日報一覧 社員C"), 0);
+  assert.equal(await total(STAFF, "日報一覧 2025年9月"), 0);
+  assert.match((await app.say(STAFF, "日報一覧 2月30日")).text, /日付を確認/);
+});
+
+test("a change is refused when someone else changed the report meanwhile", async (t) => {
+  const app = await start(t);
+  await app.submit(STAFF);
+  await app.pick(STAFF, "1を訂正");
+  await app.correct(STAFF, { workerCount: 4 });
+  await app.pick(ADMIN, "1を訂正");
+  await app.correct(ADMIN, { endTime: "19:00" });
+  await app.say(ADMIN, "日報の訂正を確定");
+  assert.match((await app.say(STAFF, "日報の訂正を確定")).text, /反映しませんでした/);
+  assert.deepEqual([app.reports()[0][8], app.reports()[0][10]], ["19:00", 3]);
+  assert.equal(app.history().length, 1);
+});
+
+test("the sheet side also refuses other people's reports to anyone but an administrator", async (t) => {
+  const app = await start(t);
+  await app.submit(OTHER);
+  const reportId = app.reports()[0][0];
+  const change = { action: "changeDailyReport", operation: "cancel", changeId: "DC-1", reportId, lineUserId: STAFF };
+  assert.equal(app.callScript({ action: "listDailyReports", adminLineUserId: STAFF }).ok, false);
+  assert.equal(app.callScript({ action: "listDailyReports" }).ok, false);
+  assert.equal(app.callScript(change).ok, false);
+  assert.equal(app.callScript({ ...change, employeeId: "EMP901" }).found, false);
+  assert.equal(app.reports().length, 1);
 });

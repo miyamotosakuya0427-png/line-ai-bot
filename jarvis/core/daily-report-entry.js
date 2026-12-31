@@ -2,13 +2,14 @@
 // Saving, listing, correcting and cancelling daily reports. The caller has
 // already verified the LINE user ID; the employee comes from the link sheet.
 const { parseDate } = require("./financial-sheet-reader");
+const { requireLink } = require("./line-finance-entry");
 
 const LINK_SHEET = "13 LINE連携";
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TEXT_LIMITS = { siteName: 100, workDetails: 2000, equipment: 300, materials: 500, notes: 1000 };
-const uuidWith = (prefix) => new RegExp("^" + prefix + "-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$");
-const REPORT_ID = uuidWith("DR");
-const CHANGE_ID = uuidWith("DC");
+// Older reports have short IDs such as DR-1.
+const REPORT_ID = /^DR-[\w-]{1,60}$/;
+const CHANGE_ID = /^DC-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function fail(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
@@ -46,11 +47,6 @@ async function findEmployee(lineUserId, callSheets) {
   return found;
 }
 
-function requireLineUserId(input) {
-  if (typeof input?.lineUserId !== "string" || !/^U[0-9a-f]{32}$/i.test(input.lineUserId)) throw fail(400, "Invalid LINE user ID");
-  return input.lineUserId;
-}
-
 // The same reportId sent again is not saved twice.
 async function saveReport({ input, lineUserId, reportId, callSheets, now = () => new Date() }) {
   const report = parseReport(input);
@@ -67,13 +63,35 @@ function normalizeTime(value) {
   return match ? match[1].padStart(2, "0") + ":" + match[2] : "";
 }
 
-async function listOwnReports({ input, callSheets }) {
-  const { employeeId } = await findEmployee(requireLineUserId(input), callSheets);
-  const { reports } = await callSheets("listDailyReports", { employeeId });
+// Administrators may list and change everyone's reports, others only their own.
+async function findScope(lineUserId, callSheets) {
+  const link = await requireLink(lineUserId, callSheets);
+  if (!link.isAdmin && !link.employeeId) throw fail(403, "従業員情報を確認できません。管理者に確認してください。");
+  return link;
+}
+
+async function listReports({ input, callSheets }) {
+  const { reportId, from, to, keyword, offset = 0 } = input || {};
+  const isDate = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if ((reportId !== undefined && !REPORT_ID.test(reportId)) ||
+      ((from !== undefined || to !== undefined) && !(isDate(from) && isDate(to))) ||
+      (keyword !== undefined && (typeof keyword !== "string" || keyword.length > 100)) ||
+      !Number.isSafeInteger(offset) || offset < 0) throw fail(400, "Invalid daily report search");
+  const link = await findScope(input.lineUserId, callSheets);
+  const { total, reports } = await callSheets("listDailyReports", {
+    ...(link.isAdmin ? { adminLineUserId: input.lineUserId } : { employeeId: link.employeeId }),
+    reportId, from, to, keyword, offset
+  });
   return {
     ok: true,
-    reports: (Array.isArray(reports) ? reports : []).map((report) => ({
+    scope: link.isAdmin ? "all" : "own",
+    total,
+    reports: reports.map((report) => ({
       reportId: report.reportId,
+      // Without a usable ID the row cannot be told apart from others.
+      selectable: REPORT_ID.test(report.reportId),
+      version: report.version,
+      employeeName: report.employeeName,
       workDate: parseDate(report.workDate) || "",
       startTime: normalizeTime(report.startTime),
       endTime: normalizeTime(report.endTime),
@@ -84,16 +102,16 @@ async function listOwnReports({ input, callSheets }) {
   };
 }
 
-async function changeOwnReport({ input, callSheets }) {
-  const lineUserId = requireLineUserId(input);
-  if (!["correct", "cancel"].includes(input.operation) ||
+async function changeReport({ input, callSheets }) {
+  if (!["correct", "cancel"].includes(input?.operation) || typeof input.version !== "string" || input.version.length > 40 ||
       !REPORT_ID.test(input.reportId || "") || !CHANGE_ID.test(input.changeId || "")) throw fail(400, "Invalid daily report change");
   const report = input.operation === "correct" ? parseReport(input.report) : undefined;
-  const { employeeId } = await findEmployee(lineUserId, callSheets);
+  const link = await findScope(input.lineUserId, callSheets);
   const { found, changed, cancelled } = await callSheets("changeDailyReport", {
-    operation: input.operation, reportId: input.reportId, changeId: input.changeId, lineUserId, employeeId, report
+    operation: input.operation, reportId: input.reportId, changeId: input.changeId, version: input.version,
+    lineUserId: input.lineUserId, ...(!link.isAdmin && { employeeId: link.employeeId }), report
   });
   return { ok: true, found: found === true, changed: changed === true, cancelled: cancelled === true };
 }
 
-module.exports = { saveReport, listOwnReports, changeOwnReport };
+module.exports = { saveReport, listReports, changeReport };
