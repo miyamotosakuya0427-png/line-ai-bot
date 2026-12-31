@@ -272,8 +272,24 @@ test("a formula that counts too much is noticed, even when the balance and statu
   const total = () => app.payments().reduce((sum, row) => sum + Number(row[6]) * 2, 0);
   Object.assign(app.sheets["09 請求"].formulas, { "2,11": "=a", "2,12": "=b", "2,13": "=c" });
   app.invoices()[0].splice(10, 3, total, () => 1100000 - total(), () => total() ? "一部入金" : "未入金");
-  const { saved, reason } = app.callScript({ action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0 });
-  assert.deepEqual([saved, reason], [false, "unrepaired"]);
+  const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 0 };
+  for (const attempt of ["first", "again", "and again"]) {
+    const { saved, reason } = app.callScript(payment);
+    assert.deepEqual([saved, reason], [false, "unrepaired"], attempt);
+  }
+  assert.equal(app.payments().length, 1);
+});
+
+test("a payment sent again is confirmed when the invoice already had money without payment rows", async (t) => {
+  const app = await start(t);
+  await app.submit(ADMIN);
+  const [invoiceId] = app.invoices()[0];
+  app.invoices()[0].splice(10, 3, 500000, 600000, "一部入金");
+  const payment = { action: "recordPayment", adminLineUserId: ADMIN, paymentId: "PA-1", invoiceId, date: day(0), amountYen: 100, receivedYen: 500000 };
+  assert.equal(app.callScript(payment).outstandingYen, 599900);
+  assert.equal(app.callScript({ ...payment, paymentId: "PA-2", receivedYen: 500100 }).saved, true);
+  const again = app.callScript(payment);
+  assert.deepEqual([again.saved, again.duplicate, again.outstandingYen], [true, true, 599800]);
 });
 
 test("the JARVIS screen holds back the same invoices as LINE and counts payments that need checking", () => {
