@@ -48,6 +48,8 @@ function doPost(e) {
     if (data.action === "changeDailyReport") return changeDailyReport(ss, data);
     if (data.action === "monthlySummary") return monthlySummary(ss, data);
     if (data.action === "appendFinancialRecord") return appendFinancialRecord(ss, data);
+    if (data.action === "appendInvoice") return appendInvoice(ss, data);
+    if (data.action === "recordPayment") return recordPayment(ss, data);
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
     if (data.action === "reviewExpenseRequest") return reviewExpenseRequest(ss, data);
@@ -458,6 +460,102 @@ function appendFinancialRecord(ss, data) {
     if (!sheet) return output({ ok: false, error: "Financial sheet not found" });
     if (!headersMatch(sheet, expected)) return output({ ok: false, error: "Financial sheet headers do not match" });
     return output(appendRowOnce(sheet, row) ? { ok: true, saved: true } : { ok: true, saved: true, duplicate: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const INVOICE_SHEET = "09 請求";
+const INVOICE_HEADERS = ["請求ID", "請求書番号", "発行日", "支払期限", "現場ID", "現場名", "得意先", "税抜金額", "消費税", "請求金額", "入金済額", "未入金額", "状態", "備考"];
+const PAYMENT_SHEET = "10 入金";
+const PAYMENT_HEADERS = ["入金ID", "入金日", "請求ID", "現場ID", "現場名", "得意先", "入金額", "入金方法", "口座", "備考"];
+
+/** シートがなければ見出し付きで作る。見出しが違うシートには書かず、エラーにする。 */
+function openSheet(ss, name, headers) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  }
+  if (!headersMatch(sheet, headers)) throw new Error("シートの見出しが想定と異なります: " + name);
+  return sheet;
+}
+
+/** 請求を1件追記する(管理者のみ)。同じIDの再送は追記せず、同じ請求書番号は登録しない。 */
+function appendInvoice(ss, data) {
+  const row = data.row;
+  if (!isFinancialRow(row, INVOICE_HEADERS)) return output({ ok: false, error: "Invalid invoice" });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (!isActiveAdmin(ss, String(data.adminLineUserId || ""))) return output({ ok: false, error: "Administrator authorization required" });
+    const sheet = openSheet(ss, INVOICE_SHEET, INVOICE_HEADERS);
+    const rows = sheet.getDataRange().getDisplayValues().slice(1);
+    if (rows.some(old => old[0] === row[0])) return output({ ok: true, saved: true, duplicate: true });
+    if (row[1] && rows.some(old => old[1].trim() === row[1])) return output({ ok: true, saved: false, reason: "duplicateNumber" });
+    addRows(sheet, [row.map(asCell)]);
+    return output({ ok: true, saved: true });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 入金を「10 入金」へ1回だけ追記し、「09 請求」の入金済額・未入金額・状態を更新する(管理者のみ)。
+ * receivedYenは操作者が見た入金済額。今の値と違えば、別の入金が入ったとみなして登録しない。
+ * 追記後に中断した場合は、同じ入金IDの再送で請求側の更新だけをやり直す。
+ */
+function recordPayment(ss, data) {
+  const adminLineUserId = String(data.adminLineUserId || "");
+  const paymentId = String(data.paymentId || "");
+  const invoiceId = String(data.invoiceId || "");
+  const amount = data.amountYen;
+  if (!paymentId || !invoiceId || !/^\d{4}-\d{2}-\d{2}$/.test(String(data.date || "")) ||
+      !Number.isSafeInteger(amount) || amount < 1 || !Number.isSafeInteger(data.receivedYen)) {
+    return output({ ok: false, error: "Invalid payment" });
+  }
+  const refuse = reason => output({ ok: true, saved: false, reason: reason });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    if (!isActiveAdmin(ss, adminLineUserId)) return output({ ok: false, error: "Administrator authorization required" });
+    if (!ss.getSheetByName(INVOICE_SHEET)) return refuse("notFound");
+    const invoices = openSheet(ss, INVOICE_SHEET, INVOICE_HEADERS);
+    const payments = openSheet(ss, PAYMENT_SHEET, PAYMENT_HEADERS);
+    const column = name => INVOICE_HEADERS.indexOf(name);
+    const shown = invoices.getDataRange().getDisplayValues();
+    const found = shown.map((row, i) => i).filter(i => i > 0 && shown[i][0].trim() === invoiceId);
+    if (!found.length) return refuse("notFound");
+    if (found.length > 1) return refuse("duplicateInvoice");
+    const index = found[0];
+    const text = name => shown[index][column(name)].trim();
+    const received = text("入金済額") ? yenAmount(text("入金済額")) : 0;
+    const outstanding = text("未入金額") ? yenAmount(text("未入金額")) : yenAmount(text("請求金額")) - received;
+
+    const paid = payments.getDataRange().getDisplayValues().slice(1).filter(row => row[2].trim() === invoiceId);
+    const isResend = paid.some(row => row[0] === paymentId);
+    if (isResend && received !== data.receivedYen) return output({ ok: true, saved: true, duplicate: true });
+    const otherTotal = paid.filter(row => row[0] !== paymentId).reduce((sum, row) => sum + yenAmount(row[6]), 0);
+    if (![received, outstanding, otherTotal].every(Number.isFinite)) return refuse("unreadable");
+    if (received !== data.receivedYen) return refuse("changed");
+    if (otherTotal > received) return refuse("mismatch");
+    if (amount > outstanding) return refuse("over");
+
+    const audit = result => appendAuditEvent(ss, [
+      new Date(), adminLineUserId, "入金登録", paymentId, "", text("状態"), amount === outstanding ? "入金済" : "一部入金", result
+    ]);
+    audit("開始");
+    appendRowOnce(payments, [
+      paymentId, String(data.date), invoiceId, text("現場ID"), text("現場名"), text("得意先"), amount, String(data.method || ""), "", ""
+    ]);
+    const first = column("入金済額") + 1;
+    const formulas = invoices.getRange(index + 1, first, 1, 3).getFormulas()[0];
+    // 自動計算の式が入っている欄は、式を消さないよう書き換えない。
+    [received + amount, outstanding - amount, amount === outstanding ? "入金済" : "一部入金"].forEach((value, i) => {
+      if (!formulas[i]) invoices.getRange(index + 1, first + i).setValue(value);
+    });
+    audit("成功");
+    return output({ ok: true, saved: true, outstandingYen: outstanding - amount });
   } finally {
     lock.releaseLock();
   }
