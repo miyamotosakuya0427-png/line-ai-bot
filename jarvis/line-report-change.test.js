@@ -43,12 +43,12 @@ test("a correction changes only the named fields and keeps the original in the h
   assert.match(app.ask.input, /"endTime":"17:00"[\s\S]*訂正:直す所/);
   assert.match(preview.text, /終了時刻:17:00 → 18:00[\s\S]*使用機械・車両:バックホウ → \(なし\)/);
   assert.doesNotMatch(preview.text, /開始時刻/);
-  assert.equal(app.reports()[0][8], "17:00", "nothing changes before it is confirmed");
+  assert.equal(app.reports()[0][8], "17:00:00", "nothing changes before it is confirmed");
 
   const before = [...app.reports()[0]];
   assert.match((await app.say(STAFF, "日報の訂正を確定")).text, /訂正しました/);
   const after = [...before];
-  [after[8], after[11], after[13]] = ["18:00", "", "=連絡"];
+  [after[8], after[11], after[13]] = ["18:00:00", "", "=連絡"];
   assert.deepEqual(app.reports()[0], after);
   assert.equal(app.sheets["03 日報"].writes.at(-1)[0].at(-1), "'=連絡", "text must not become a formula");
   assert.equal(app.reports()[1][5], "B邸");
@@ -175,7 +175,7 @@ test("a change is refused when someone else changed the report meanwhile", async
   await app.correct(ADMIN, { endTime: "19:00" });
   await app.say(ADMIN, "日報の訂正を確定");
   assert.match((await app.say(STAFF, "日報の訂正を確定")).text, /反映しませんでした/);
-  assert.deepEqual([app.reports()[0][8], app.reports()[0][10]], ["19:00", 3]);
+  assert.deepEqual([app.reports()[0][8], app.reports()[0][10]], ["19:00:00", 3]);
   assert.equal(app.history().length, 1);
 });
 
@@ -248,4 +248,14 @@ test("reports can still be saved and corrected after the first 1000 rows", async
   await app.submit(STAFF, { workDate: "2026-12-31", siteName: "千件目" });
   assert.equal(rows.length, 1001);
   assert.match((await app.say(STAFF, "日報一覧")).text, /千件目/);
+});
+
+test("a report whose saved response was lost is not saved twice when it is sent again", async (t) => {
+  const app = await start(t);
+  await app.ask(STAFF, "日報 内容", REPORT);
+  app.loseNextResponse();
+  assert.doesNotMatch((await app.say(STAFF, "日報を登録")).text, /登録しました/);
+  assert.equal(app.reports().length, 1);
+  assert.match((await app.say(STAFF, "日報を登録")).text, /登録しました/);
+  assert.equal(app.reports().length, 1);
 });

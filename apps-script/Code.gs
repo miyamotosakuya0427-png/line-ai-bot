@@ -686,7 +686,13 @@ function reviewExpenseRequest(ss, data) {
     ]);
     audit("開始");
     // 転記後に中断しても状態は「確認待ち」のまま残り、やり直しても同じIDは二重に転記されない。
-    if (approve) appendRowOnce(target, row.slice(0, expected.length));
+    if (approve) {
+      // 日付データのまま写すと、シートの言語設定によって集計で読めない表示になる。
+      const copy = row.slice(0, expected.length);
+      const date = expected.indexOf("日付");
+      copy[date] = isoDate(ss, copy[date]) || copy[date];
+      appendRowOnce(target, copy);
+    }
     sheet.getRange(index + 1, column("状態") + 1, 1, 3).setValues([[status, adminLineUserId, new Date()]]);
     audit("成功");
     return output({ ok: true, found: true, changed: approve === (data.decision === "approve"), status: status });
