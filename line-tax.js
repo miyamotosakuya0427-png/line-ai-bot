@@ -3,7 +3,7 @@
 // Tax settings, deadlines and a rough consumption tax figure in LINE, for
 // administrators. No AI is used, and nothing is filed or paid.
 const crypto = require("node:crypto");
-const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, inConflict, isConfigured } = require("./jarvis-client");
 const { yen } = require("./line-summary");
 
 const DRAFT_TTL_MS = 30 * 60 * 1000;
@@ -94,6 +94,10 @@ async function handleCommand(message, userId, now = Date.now()) {
 async function save(draft, userId) {
   const { status, result } = await callJarvis("/v1/line-bot/tax/settings", { ...draft.entry, lineUserId: userId });
   if (status === 403) return ADMIN_ONLY;
+  if (result?.reason === "conflict") {
+    if (drafts.get(userId) === draft) drafts.delete(userId);
+    return inConflict("税務設定の登録", "18 税務設定");
+  }
   if (!result?.saved) {
     // The setting ID stays the same, so trying again cannot save it twice.
     return notConfirmed("税務設定の登録", status, [SAVE, CANCEL]);

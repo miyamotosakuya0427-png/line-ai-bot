@@ -20,8 +20,8 @@ async function saveBudget({ input, callSheets, now = () => new Date() }) {
       typeof siteName !== "string" || !siteName.trim() || siteName.length > 100 ||
       !Number.isSafeInteger(amountYen) || amountYen < 0 || amountYen > 10_000_000_000) throw fail(400, "入力内容を確認してください");
   requireAdmin(await requireLink(lineUserId, callSheets));
-  const { saved } = await callSheets("appendBudget", { row: [budgetId, now().toISOString(), siteName.trim(), amountYen, lineUserId] });
-  return { ok: true, saved: saved === true };
+  const { saved, reason } = await callSheets("appendBudget", { row: [budgetId, now().toISOString(), siteName.trim(), amountYen, lineUserId] });
+  return { ok: true, saved: saved === true, reason: reason || "" };
 }
 
 function readBudgets(rows) {
