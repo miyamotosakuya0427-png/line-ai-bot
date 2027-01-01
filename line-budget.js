@@ -2,7 +2,7 @@
 
 // Budgets for each site in LINE, for administrators. No AI is used.
 const crypto = require("node:crypto");
-const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, inConflict, isConfigured } = require("./jarvis-client");
 const { parseAmount } = require("./draft-dates");
 const { yen } = require("./line-summary");
 
@@ -64,6 +64,10 @@ async function handleCommand(message, userId, now = Date.now()) {
 async function save(draft, userId) {
   const { status, result } = await callJarvis("/v1/line-bot/budgets", { ...draft.entry, lineUserId: userId });
   if (status === 403) return ADMIN_ONLY;
+  if (result?.reason === "conflict") {
+    if (drafts.get(userId) === draft) drafts.delete(userId);
+    return inConflict("予算の登録", "17 現場予算");
+  }
   if (!result?.saved) {
     // The budget ID stays the same, so trying again cannot save it twice.
     return notConfirmed("予算の登録", status, ["予算を登録", "予算をやめる"]);

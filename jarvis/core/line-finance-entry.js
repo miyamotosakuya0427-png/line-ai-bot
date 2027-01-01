@@ -91,11 +91,11 @@ async function saveLineFinanceEntry({ input, callSheets, now = () => new Date() 
     const requested = await callSheets("submitExpenseRequest", {
       row, lineUserId: input.lineUserId, employeeId: link.employeeId, employeeName: link.employeeName
     });
-    return { ok: true, recordId: input.recordId, saved: requested.saved === true, pending: true };
+    return { ok: true, recordId: input.recordId, saved: requested.saved === true, reason: requested.reason || "", pending: true };
   }
   requireAdmin(link);
   const result = await callSheets("appendFinancialRecord", { sheetName, row });
-  return { ok: true, recordId: input.recordId, saved: result.saved === true };
+  return { ok: true, recordId: input.recordId, saved: result.saved === true, reason: result.reason || "" };
 }
 
 // scope "pending" lists every waiting request and is for administrators only.

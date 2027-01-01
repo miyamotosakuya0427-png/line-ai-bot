@@ -98,8 +98,8 @@ async function saveTaxSettings({ input, callSheets, now = () => new Date() }) {
   if (typeof settingId !== "string" || !/^TX-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(settingId) || typeof fiscalEnd !== "string" ||
       !isFiscalEnd(fiscalEnd) || !CONSUMPTION.includes(consumption) || !WITHHOLDING.includes(withholding)) throw fail(400, "入力内容を確認してください");
   requireAdmin(await requireLink(lineUserId, callSheets));
-  const { saved } = await callSheets("saveTaxSettings", { row: [settingId, now().toISOString(), fiscalEnd, consumption, withholding, lineUserId] });
-  return { ok: true, saved: saved === true };
+  const { saved, reason } = await callSheets("saveTaxSettings", { row: [settingId, now().toISOString(), fiscalEnd, consumption, withholding, lineUserId] });
+  return { ok: true, saved: saved === true, reason: reason || "" };
 }
 
 // The last row is in force. Returns null when nothing has been saved.

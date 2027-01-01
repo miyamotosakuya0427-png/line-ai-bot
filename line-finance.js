@@ -5,7 +5,7 @@
 // confirms it. JARVIS checks who the sender is: administrators save directly,
 // other employees request an expense that an administrator approves here.
 const crypto = require("node:crypto");
-const { callJarvis, notConfirmed, isConfigured } = require("./jarvis-client");
+const { callJarvis, notConfirmed, inConflict, isConfigured } = require("./jarvis-client");
 const { createTurns, SUPERSEDED } = require("./draft-turns");
 const { japanDate, YEAR_RULE, futureMark } = require("./draft-dates");
 
@@ -131,6 +131,10 @@ async function save(name, draft, userId) {
   if (status === 403) {
     return { text: name === "売上" ? "売上を登録できるのは、LINE連携が承認された管理者だけです。"
       : "経費を登録できませんでした。LINEと従業員の連携が必要です。管理者に確認してください。" };
+  }
+  if (result?.reason === "conflict") {
+    if (drafts.get(draftKey(name, userId)) === draft) drafts.delete(draftKey(name, userId));
+    return inConflict(result.pending ? "経費の申請" : name + "の登録", result.pending ? "15 経費申請" : name === "売上" ? "04 売上" : "05 経費");
   }
   // The record ID stays the same, so trying again cannot save it twice.
   return notConfirmed(name + "の登録", status, [saveLabel(name), cancelLabel(name)]);

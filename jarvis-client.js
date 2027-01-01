@@ -60,9 +60,16 @@ function notConfirmed(name, status, choices, button = "登録") {
     : { text: `${name}を確認できませんでした。少し待ってから、もう一度${button}を押してください。二重には登録されません。`, choices };
 }
 
+// The sheet already has this entry's ID with other contents, usually because the entry was
+// saved and then corrected there. Trying again can never succeed, and a new entry would
+// count it twice, so the sheet has to be looked at first.
+function inConflict(name, sheet) {
+  return { text: `${name}は行いませんでした。「${sheet}」に、同じIDで内容の違う行か、重複した行があります。\n\n前に送った分が、すでに登録されている可能性があります。登録し直す前に、管理者がシートを確認してください。` };
+}
+
 // Called for every message, so that JARVIS is awake by the time an entry is confirmed.
 function wakeIfIdle() {
   if (Date.now() - lastContact >= IDLE_MS) void wakeJarvis();
 }
 
-module.exports = { callJarvis, notConfirmed, wakeJarvis, wakeIfIdle, isConfigured };
+module.exports = { callJarvis, notConfirmed, inConflict, wakeJarvis, wakeIfIdle, isConfigured };
