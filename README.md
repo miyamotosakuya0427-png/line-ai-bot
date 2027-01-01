@@ -14,9 +14,22 @@
 |---|---|---|
 | `LINE_CHANNEL_SECRET` / `LINE_CHANNEL_ACCESS_TOKEN` | はい | LINE Messaging API |
 | `OPENAI_API_KEY` | はい | OpenAI |
-| `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。未設定なら誰でも使える |
+| `LINE_OWNER_USER_ID` | | 代表者のLINEユーザーID。設定すると、代表者と、代表者がコードを発行した人だけが使える。JARVISにも同じ値を設定する |
+| `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。`LINE_OWNER_USER_ID`があれば使わない。両方とも未設定なら誰でも使える |
 | `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
 | `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報・経費・売上を登録できる |
+
+## LINE Botを使える人を限定する
+
+`LINE_OWNER_USER_ID`を設定すると、代表者以外は、代表者が発行したコードで登録するまで使えません。権限が「管理者」の人や、LINE連携が済んでいる従業員にも、コードの発行が必要です。
+
+- 「利用者を発行 山田」: 24時間以内に1回だけ使えるコードを作る。まだ使われていなければ、もう一度送ると新しいコードに変わり、前のコードは使えなくなる
+- 「利用登録 コード」: 受け取った本人が、Botとの1対1のトークで送る
+- 「利用者一覧」「利用者を停止 山田」: 代表者だけが使える。停止はすぐに効く。「19 LINE利用者」シートを直接変えた場合は、最大10分かかる
+
+登録は「19 LINE利用者」シートに残ります(最初の発行時に自動で作成)。コードそのものは保存しません。Botを使えるかどうかだけを決めるもので、日報や売上の権限は、これまでどおり「13 LINE連携」で決まります。JARVISかシートに接続できない間は、確認できない人の利用を断ります。代表者は使えます。
+
+使い始める順番: 最新の`Code.gs`をApps Scriptに反映する → JARVISを更新し、`LINE_OWNER_USER_ID`を設定する → 最後にLINE Botに設定する。
 
 ## LINEでの日報の登録・訂正・取消
 

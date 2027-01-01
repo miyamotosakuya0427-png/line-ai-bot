@@ -4,7 +4,9 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
 const { wakeJarvis, wakeIfIdle } = require("./jarvis-client");
+const access = require("./line-access");
 const chatForms = [
+  access,
   require("./line-check"), require("./line-guide"), require("./line-summary"), require("./line-attendance"),
   require("./line-site-profit"), require("./line-receivables"), require("./line-budget"), require("./line-tax"),
   require("./line-finance-list"),
@@ -158,10 +160,12 @@ function allowedUserIds() {
     .split(",").map((id) => id.trim()).filter(Boolean));
 }
 
-// With no allowlist configured every sender may use the bot (existing behavior).
-function isAllowedSender(source) {
+// With an owner set, only the owner and people registered with the owner's code may use the
+// bot, and the allowlist is not used. Otherwise, with no allowlist, every sender may.
+async function checkSender(source) {
+  if (access.isOwnerMode()) return access.checkSender(source);
   const allowed = allowedUserIds();
-  return allowed.size === 0 || allowed.has(source?.userId);
+  return allowed.size === 0 || allowed.has(source?.userId) ? "allowed" : "denied";
 }
 
 function dailyLimit(name, fallback) {
@@ -192,7 +196,7 @@ function unregisteredMessage(source) {
   const text = "このアカウントは未登録のため利用できません。";
   // Do not post a member's ID into a group or room.
   return source?.type === "user" && source.userId
-    ? text + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
+    ? text + (access.isOwnerMode() ? "\n代表者から受け取ったコードを「利用登録 コード」の形で送ってください。" : "") + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
     : text;
 }
 
@@ -210,7 +214,16 @@ async function processEvent(event) {
   try {
     const message = String(event.message.text || "").trim();
     if (!message) return;
-    if (!isAllowedSender(event.source)) {
+    if (access.isRedeem(message, event.source)) {
+      await replyToLINE(event.replyToken, (await access.redeem(message, event.source.userId)).text);
+      return;
+    }
+    const sender = await checkSender(event.source);
+    if (sender === "unknown") {
+      await replyToLINE(event.replyToken, "利用者の確認ができませんでした。1分ほど待ってから、もう一度送ってください。");
+      return;
+    }
+    if (sender !== "allowed") {
       console.info("Unregistered LINE sender rejected");
       await replyToLINE(event.replyToken, unregisteredMessage(event.source));
       return;
@@ -331,8 +344,8 @@ if (require.main === module) {
   for (const name of ["OPENAI_API_KEY", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"]) {
     if (!process.env[name]) console.error(name + " is not set");
   }
-  if (allowedUserIds().size === 0) {
-    console.warn("LINE_ALLOWED_USER_IDS is not set: anyone who can message this account can use the AI");
+  if (!access.isOwnerMode() && allowedUserIds().size === 0) {
+    console.warn("Neither LINE_OWNER_USER_ID nor LINE_ALLOWED_USER_IDS is set: anyone who can message this account can use the AI");
   }
   const server = createServer();
   server.requestTimeout = 30_000;

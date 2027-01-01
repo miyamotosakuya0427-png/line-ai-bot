@@ -18,6 +18,7 @@ const { readSiteProfit } = require("./core/site-profit");
 const { listFinance } = require("./core/finance-list");
 const { readMonthlyReview, readMonthlyFile } = require("./core/monthly-review");
 const { saveTaxSettings, readDeadlines, estimateConsumptionTax } = require("./core/tax");
+const { handleAccess } = require("./core/line-access");
 const { checkConnection } = require("./core/connection-check");
 const { saveBudget, listBudgets } = require("./core/site-budget");
 const { saveInvoice, listUnpaidInvoices, savePayment } = require("./core/receivables-entry");
@@ -118,7 +119,7 @@ dailyForm.addEventListener("submit",async(event)=>{event.preventDefault();if(!id
 </script></body></html>`;
 }
 
-function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||"",lineBotToken=process.env.JARVIS_LINE_BOT_TOKEN||"",sheetsUrl=SHEETS_URL,sheetsToken=SHEETS_TOKEN,lineLoginChannelId=LINE_LOGIN_CHANNEL_ID,liffId=LIFF_ID,fetchImpl=fetch,jobStore=null,approvalStore=null,videoBatchStore=null,paperTradingStore=null,influenceEventStore=null,worker=null,departmentHandlers=null,departmentContextLoader=null,commandPlanner=null,taskRegistry=null,authorizeTaskRegistry=null,taskRegistryRateLimiter=null,executionKernel=null,taskEventOutbox=null,taskRegistryRevocationStore=null,taskDispatcher=null,schedulingRuntime=null,now=()=>new Date()}={}) {
+function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||"",lineBotToken=process.env.JARVIS_LINE_BOT_TOKEN||"",lineOwnerUserId=(process.env.LINE_OWNER_USER_ID||"").trim(),sheetsUrl=SHEETS_URL,sheetsToken=SHEETS_TOKEN,lineLoginChannelId=LINE_LOGIN_CHANNEL_ID,liffId=LIFF_ID,fetchImpl=fetch,jobStore=null,approvalStore=null,videoBatchStore=null,paperTradingStore=null,influenceEventStore=null,worker=null,departmentHandlers=null,departmentContextLoader=null,commandPlanner=null,taskRegistry=null,authorizeTaskRegistry=null,taskRegistryRateLimiter=null,executionKernel=null,taskEventOutbox=null,taskRegistryRevocationStore=null,taskDispatcher=null,schedulingRuntime=null,now=()=>new Date()}={}) {
   const taskRegistryApi=createTaskRegistryApi({registry:taskRegistry,authorize:authorizeTaskRegistry,json,readJson,rateLimiter:taskRegistryRateLimiter||undefined,dispatcher:taskDispatcher});
   let schedulingRuntimeInit=null;
   let activeSseConnections=0;
@@ -570,6 +571,13 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const input=await readJson(req);
         return json(res,200,await (url.pathname.endsWith("/change")?changeReport:listReports)({input,callSheets}));
+      }
+      // LINE Botを使える人: 代表者だけが発行・確認・停止できる。
+      if (req.method==="POST" && /^\/v1\/line-bot\/access\/(check|redeem|issue|list|stop)$/.test(url.pathname)) {
+        if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
+        if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
+        const input=await readJson(req);
+        return json(res,200,await handleAccess({action:url.pathname.split("/").pop(),input,callSheets,ownerUserId:lineOwnerUserId,secret:lineBotToken,now}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
       if (req.method==="POST" && ["/v1/line-bot/check","/v1/line-bot/finance","/v1/line-bot/finance/list","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary","/v1/line-bot/attendance","/v1/line-bot/missing-reports","/v1/line-bot/site-profit","/v1/line-bot/invoices","/v1/line-bot/invoices/unpaid","/v1/line-bot/payments","/v1/line-bot/budgets","/v1/line-bot/budgets/list","/v1/line-bot/tax/settings","/v1/line-bot/tax/deadlines","/v1/line-bot/tax/consumption"].includes(url.pathname)) {

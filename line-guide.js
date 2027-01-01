@@ -2,6 +2,7 @@
 
 // Lists what can be done in LINE. Shown only where those features are available.
 const { isConfigured } = require("./jarvis-client");
+const { isOwner } = require("./line-access");
 
 const COMMAND = /^(使い方|ヘルプ|メニュー|できること|何ができる)[??]?$/;
 
@@ -38,6 +39,13 @@ const GUIDE = `LINEでできること
 「今月」は「先月」「12月」にも変えられます。
 それ以外の文章には、AIが答えます。`;
 
+const OWNER_GUIDE = `
+
+【代表者だけ】
+・利用者を発行 名前 … このBotを使うためのコードを作る
+・利用者一覧 … 使える人の確認
+・利用者を停止 名前 … 使えないようにする`;
+
 // LINE shows at most 13 buttons and refuses a message with more.
 const CHOICES = ["日報", "日報一覧", "経費", "今月の勤怠", "今月の集計", "売上", "請求", "未入金", "予算", "経費承認", "今月の収支", "税務", "今日の未提出"];
 
@@ -45,8 +53,8 @@ function handles(message, source) {
   return isConfigured() && source?.type === "user" && Boolean(source.userId) && COMMAND.test(message);
 }
 
-async function handleCommand() {
-  return { text: GUIDE, choices: CHOICES };
+async function handleCommand(message, userId) {
+  return { text: GUIDE + (isOwner(userId) ? OWNER_GUIDE : ""), choices: CHOICES };
 }
 
 module.exports = { handles, handleCommand, CHOICES };

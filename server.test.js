@@ -455,3 +455,35 @@ test("a message wakes an idle JARVIS once, before it is needed, but not for refu
   await send("U-staff", "later");
   assert.equal(bot.wakes(), 2);
 });
+
+test("with an owner set, only the owner and registered people reach the AI", async (t) => {
+  const [owner, member, stranger, offline] = ["a", "b", "c", "d"].map((letter) => "U" + letter.repeat(32));
+  const env = {
+    LINE_OWNER_USER_ID: owner, LINE_ALLOWED_USER_IDS: stranger,
+    JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x"
+  };
+  t.mock.method(console, "error", () => {});
+  const bot = await startBot(t, { env, jarvis: (body) => body.lineUserId === offline
+    ? new Response("", { status: 503 })
+    : Response.json({ ok: true, allowed: body.code ? body.code === "ABCDE-FGHJK" : body.lineUserId === member }) });
+  let count = 0;
+  const send = async (user, text, extra) => {
+    await bot.send(textEvent(user, text, extra));
+    await bot.waitForReplies(++count);
+    return bot.replies.at(-1).text;
+  };
+  assert.equal(await send(owner, "hello"), "answer:hello");
+  assert.equal(await send(member, "hi"), "answer:hi");
+  assert.match(await send(stranger, "secret"), /未登録[\s\S]*利用登録/);
+  assert.match(await send(offline, "secret"), /確認ができませんでした/);
+  const group = { source: { type: "group", groupId: "G1", userId: stranger } };
+  const refused = await send(stranger, "利用登録 ABCDE-FGHJK", group); // codes are not accepted in a group
+  assert.match(refused, /未登録/);
+  assert.doesNotMatch(refused, /Uccc/);
+  assert.match(await send(stranger, "利用登録 ZZZZZ-ZZZZZ"), /使えません/);
+  assert.match(await send(stranger, "利用登録 ABCDE-FGHJK"), /登録しました/);
+  assert.equal(await send(stranger, "now"), "answer:now");
+  assert.match(await send(owner, "使い方"), /利用者を発行/);
+  assert.doesNotMatch(await send(member, "使い方"), /利用者を発行/);
+  assert.deepEqual(bot.asked, ["hello", "hi", "now"]);
+});
