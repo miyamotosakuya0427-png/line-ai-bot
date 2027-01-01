@@ -9,12 +9,13 @@ const MAX_CACHED = 1000;
 const ISSUE = /^利用者を?(?:発行|追加)(?:[\s:：]+(.+))?$/;
 const STOP = /^利用者を?停止(?:[\s:：]+(.+))?$/;
 const LIST = /^利用者一覧$/;
-// Also finds the code when the whole message with it was forwarded.
 const CODE = /利用登録[\s:：]*([A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{5}[\s\-ー－]*[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{5})(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９])/;
+// Only a message that is nothing but the command registers someone.
+const REDEEM = new RegExp("^" + CODE.source + "$");
 // Messages that may hold a code or a name. They never reach the AI, whatever the rest says.
 const REGISTER = /^利用登録/;
 const MANAGE = /^利用者(?:一覧|を?(?:発行|追加|停止))/;
-// A code on its own, written as it was issued. One letter is needed, so a number is not a code.
+// A code on its own, written as it was issued. Every issued code has a letter, so a number is not one.
 const BARE_CODE = /(?<![A-Z0-9])(?=[2-9-]*[A-Z])[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}(?![A-Z0-9])/;
 const UNCONFIRMED = "確認できませんでした。少し待ってから、もう一度送ってください。";
 
@@ -66,14 +67,14 @@ async function answerReserved(message, source) {
   if (!isDirect(source)) {
     return { text: "利用者の登録と管理は、このアカウントとの1対1のトークで送ってください。ここにコードを送った場合は、代表者に新しいコードを発行してもらってください。" };
   }
-  if (REGISTER.test(message) || CODE.test(message)) return redeem(message, source.userId);
-  return MANAGE.test(message) ? null : { text: "コードだけでは登録できません。登録する本人が「利用登録 コード」の形で送ってください。" };
+  if (REGISTER.test(message)) return redeem(message, source.userId);
+  return MANAGE.test(message) ? null : { text: "この文では登録できません。登録する本人が「利用登録 コード」の1行だけを送ってください。" };
 }
 
 async function redeem(message, userId) {
   if (isOwner(userId)) return { text: "代表者は登録しなくても使えます。" };
-  const code = CODE.exec(message)?.[1];
-  if (!code) return { text: "代表者から受け取ったコードを付けて送ってください。\n例: 利用登録 ABCDE-FGHJK" };
+  const code = REDEEM.exec(message)?.[1];
+  if (!code) return { text: "代表者から受け取ったコードだけを付けて送ってください。\n例: 利用登録 ABCDE-FGHJK" };
   if (!isConfigured()) return { text: UNCONFIRMED };
   const before = stops;
   const { result } = await callJarvis("/v1/line-bot/access/redeem", { lineUserId: userId, code });

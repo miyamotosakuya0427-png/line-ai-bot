@@ -11,6 +11,14 @@ const LINE_ID = /^U[0-9a-f]{32}$/i;
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const hash = (code, secret) => crypto.createHmac("sha256", secret).update("line-access:" + code).digest("hex");
 
+// Always has a letter: the LINE bot tells a code from a number by it.
+function newCode(randomBytes = crypto.randomBytes) {
+  for (;;) {
+    const code = [...randomBytes(CODE_LENGTH)].map((byte) => ALPHABET[byte & 31]).join("");
+    if (/[A-Z]/.test(code)) return code;
+  }
+}
+
 function readName(name) {
   const text = typeof name === "string" ? name.trim() : "";
   if (!text || text.length > 30 || /[\u0000-\u001f\u007f]/.test(text)) throw fail(400, "Invalid name");
@@ -44,11 +52,11 @@ async function handleAccess({ action, input, callSheets, ownerUserId, secret, no
     return { ok: true, stopped: stopped === true };
   }
   if (action !== "issue") throw fail(404, "Not found");
-  const code = [...crypto.randomBytes(CODE_LENGTH)].map((byte) => ALPHABET[byte & 31]).join("");
+  const code = newCode();
   const { issued, reason } = await callSheets("issueLineAccess", {
     name, codeHash: hash(code, secret), expiresAt: new Date(now().getTime() + CODE_TTL_MS).toISOString()
   });
   return issued === true ? { ok: true, code: code.slice(0, 5) + "-" + code.slice(5) } : { ok: true, reason: reason || "" };
 }
 
-module.exports = { handleAccess };
+module.exports = { handleAccess, newCode };

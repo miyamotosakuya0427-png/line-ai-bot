@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { startFlow, ADMIN: OWNER, STAFF, OTHER } = require("./line-flow-fixture");
 const access = require("../line-access");
+const { newCode } = require("./core/line-access");
 
 const SHEET = "19 LINE利用者";
 let clock = Date.now();
@@ -73,7 +74,7 @@ test("expired, replaced, stopped and wrong codes do not register anyone", async 
   const third = await app.issue("佐藤");
   await app.say(OWNER, "利用者を停止 佐藤");
   assert.match(await app.redeem(STAFF, third), /使えません/);
-  assert.match(await app.redeem(STAFF, "ABCDE"), /コードを付けて/);
+  assert.match(await app.redeem(STAFF, "ABCDE"), /コードだけを付けて/);
   assert.match(await app.redeem(STAFF, "ABCDE-FGHJK"), /使えません/);
   assert.equal(await app.check(STAFF), "denied");
 });
@@ -163,4 +164,18 @@ test("the access sheet cannot be read or written as an ordinary sheet", async (t
   assert.equal(app.callScript({ action: "readRows", sheetName: SHEET }).ok, false);
   assert.equal(app.callScript({ action: "appendRows", sheetName: SHEET, rows: [["x", "利用中", "", "", STAFF]] }).ok, false);
   assert.equal(app.sheets[SHEET].rows.length, 2);
+});
+
+test("a code is never only digits, and a sentence that quotes a code registers nobody", async (t) => {
+  const draws = [Buffer.alloc(10, 31), Buffer.concat([Buffer.alloc(9, 31), Buffer.alloc(1, 0)])];
+  assert.equal(newCode(() => draws.shift()), "999999999A");
+
+  const app = await start(t);
+  const code = await app.issue("加藤");
+  for (const text of [`このメッセージは利用登録 ${code} との説明です`, `利用登録 ${code} と送ってください`]) {
+    const { text: answer } = await access.answerReserved(text, direct(STAFF));
+    assert.match(answer, /この文では|コードだけを付けて/, text);
+  }
+  assert.equal(await app.check(STAFF), "denied");
+  assert.match(await app.redeem(OTHER, code), /登録しました/);
 });
