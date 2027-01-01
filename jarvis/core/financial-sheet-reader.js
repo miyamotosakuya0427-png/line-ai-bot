@@ -58,11 +58,13 @@ function indexHeaders(row, expected, sheetName) {
 function cell(row, map, key) { return row[map.get(key)]??""; }
 // Expenses that may already contain the labour cost calculated from daily reports.
 const LABOR=/外注|人工(?!芝|木|石|大理石)|労務|人件費|給与|給料|賃金|日当(?!た)/;
+// Names that differ only in width, spaces or case are the same site.
+function plainSiteName(name) { return name.normalize("NFKC").replace(/\s/g,"").toLowerCase(); }
 // Rows entered in LINE have a site name but no site ID. They join the site whose ID
 // other rows give for the same name; a name with no ID, or with several, is its own site.
 // Labels leave out site names unless asked, because the totals are also sent to the AI.
 function createSiteLabeler(rows,includeSiteNames) {
-  const plain=name=>name.normalize("NFKC").replace(/\s/g,"").toLowerCase();
+  const plain=plainSiteName;
   const idsByName=new Map(), nameById=new Map(), labels=new Map(), used=new Set();
   for (const {id,name} of rows) {
     if (!id||!plain(name)) continue;
@@ -228,4 +230,4 @@ function readReceivablesSheets({invoiceRows,paymentRows,asOfDate}) {
   };
 }
 
-module.exports={createSiteLabeler,readFinancialRows,isSoundInvoice,SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};
+module.exports={createSiteLabeler,plainSiteName,readFinancialRows,isSoundInvoice,SALES_SHEET,EXPENSE_SHEET,INVOICE_SHEET,PAYMENT_SHEET,SALES_HEADERS,EXPENSE_HEADERS,INVOICE_HEADERS,PAYMENT_HEADERS,readFinancialRecords,readFinancialSheets,readReceivablesSheets,parseDate,parseYen,parseSignedYen,inPeriod,withTaxColumn};
