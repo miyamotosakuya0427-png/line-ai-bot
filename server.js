@@ -214,8 +214,9 @@ async function processEvent(event) {
   try {
     const message = String(event.message.text || "").trim();
     if (!message) return;
-    if (access.isRedeem(message, event.source)) {
-      await replyToLINE(event.replyToken, (await access.redeem(message, event.source.userId)).text);
+    const reserved = await access.answerReserved(message, event.source);
+    if (reserved) {
+      await replyToLINE(event.replyToken, reserved.text);
       return;
     }
     const sender = await checkSender(event.source);

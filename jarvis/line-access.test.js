@@ -6,17 +6,17 @@ const { startFlow, ADMIN: OWNER, STAFF, OTHER } = require("./line-flow-fixture")
 const access = require("../line-access");
 
 const SHEET = "19 LINE利用者";
+let clock = Date.now();
 const direct = (userId) => ({ type: "user", userId });
 
 async function start(t) {
   process.env.LINE_OWNER_USER_ID = OWNER;
-  t.after(() => { delete process.env.LINE_OWNER_USER_ID; access.forgetAll(); });
-  access.forgetAll();
+  t.after(() => { delete process.env.LINE_OWNER_USER_ID; });
+  t.mock.timers.enable({ apis: ["Date"], now: (clock += 3600_000) }); // refusals from other tests are over
   const app = await startFlow(t, access);
   const issue = async (name) => /利用登録 ([A-Z2-9]{5}-[A-Z2-9]{5})$/.exec((await app.say(OWNER, "利用者を発行 " + name)).text)?.[1];
-  const redeem = async (user, code) => (await access.redeem("利用登録 " + code, user)).text;
-  // Asks JARVIS again instead of using the remembered answer.
-  const check = (user) => { access.forgetAll(); return access.checkSender(direct(user)); };
+  const redeem = async (user, code) => (await access.answerReserved("利用登録 " + code, direct(user))).text;
+  const check = (user) => access.checkSender(direct(user));
   return { ...app, issue, redeem, check };
 }
 
@@ -36,9 +36,8 @@ test("a code from the owner registers one person, once, and the owner can stop t
 
   assert.match((await app.say(OWNER, "利用者一覧")).text, /山田: 利用中/);
   assert.match((await app.say(OWNER, "利用者を発行 山 田")).text, /すでに利用中/);
-  assert.equal(await access.checkSender(direct(STAFF)), "allowed"); // now remembered
   assert.match((await app.say(OWNER, "利用者を停止 山田")).text, /停止しました/);
-  assert.equal(await access.checkSender(direct(STAFF)), "denied");
+  assert.equal(await app.check(STAFF), "denied");
   assert.match(await app.redeem(STAFF, code), /使えません/);
   assert.match((await app.say(OWNER, "利用者を停止 山田")).text, /見つかりません/);
 
@@ -68,13 +67,13 @@ test("expired, replaced, stopped and wrong codes do not register anyone", async 
   const second = await app.issue("佐藤");
   assert.equal(app.sheets[SHEET].rows.length, 2);
   assert.match(await app.redeem(STAFF, first), /使えません/);
-  app.sheets[SHEET].rows[1][3] = new Date(Date.now() - 1000).toISOString();
+  app.sheets[SHEET].rows[1][3] = "2020-01-01T00:00:00.000Z";
   assert.match(await app.redeem(STAFF, second), /使えません/);
   assert.match((await app.say(OWNER, "利用者一覧")).text, /佐藤: 期限切れ/);
   const third = await app.issue("佐藤");
   await app.say(OWNER, "利用者を停止 佐藤");
   assert.match(await app.redeem(STAFF, third), /使えません/);
-  assert.match(await app.redeem(STAFF, "ABCDE"), /使えません/);
+  assert.match(await app.redeem(STAFF, "ABCDE"), /コードを付けて/);
   assert.match(await app.redeem(STAFF, "ABCDE-FGHJK"), /使えません/);
   assert.equal(await app.check(STAFF), "denied");
 });
@@ -96,5 +95,50 @@ test("a changed sheet is refused instead of being read wrongly", async (t) => {
   app.sheets[SHEET].rows[0][1] = "別の見出し";
   assert.equal(await app.check(STAFF), "unknown");
   assert.match((await app.say(OWNER, "利用者を発行 別の人")).text, /確認できませんでした/);
+  assert.equal(app.sheets[SHEET].rows.length, 2);
+});
+
+test("a stop works at once, also when its answer is lost or other answers arrive late", async (t) => {
+  const app = await start(t);
+  await app.redeem(STAFF, await app.issue("伊藤"));
+  assert.equal(await app.check(STAFF), "allowed");
+  app.loseNextResponse();
+  assert.match((await app.say(OWNER, "利用者を停止 伊藤")).text, /確認できませんでした/);
+  assert.equal(await app.check(STAFF), "denied");
+
+  // Holds back the answer to one request until the stop is finished.
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  for (const [action, start] of [
+    ["check", () => app.check(OTHER)],
+    ["redeem", (code) => app.redeem(OTHER, code)]
+  ]) {
+    const code = await app.issue("渡辺");
+    if (action === "check") await app.redeem(OTHER, code);
+    let release, arrived;
+    const held = new Promise((resolve) => { release = resolve; });
+    const answered = new Promise((resolve) => { arrived = resolve; });
+    globalThis.fetch = async (url, options) => {
+      const response = await realFetch(url, options);
+      if (String(url).endsWith("/access/" + action)) { arrived(); await held; }
+      return response;
+    };
+    const late = start(code);
+    await answered;
+    assert.match((await app.say(OWNER, "利用者を停止 渡辺")).text, /停止しました/);
+    release();
+    if (action === "check") assert.equal(await late, "unknown");
+    else await late;
+    globalThis.fetch = realFetch;
+    assert.equal(await app.check(OTHER), "denied", action);
+    t.mock.timers.setTime((clock += 3600_000));
+  }
+});
+
+test("the access sheet cannot be read or written as an ordinary sheet", async (t) => {
+  const app = await start(t);
+  await app.issue("中村");
+  assert.equal(app.callScript({ action: "readRows", sheetName: SHEET }).ok, false);
+  assert.equal(app.callScript({ action: "appendRows", sheetName: SHEET, rows: [["x", "利用中", "", "", STAFF]] }).ok, false);
   assert.equal(app.sheets[SHEET].rows.length, 2);
 });

@@ -463,9 +463,12 @@ test("with an owner set, only the owner and registered people reach the AI", asy
     JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x"
   };
   t.mock.method(console, "error", () => {});
-  const bot = await startBot(t, { env, jarvis: (body) => body.lineUserId === offline
-    ? new Response("", { status: 503 })
-    : Response.json({ ok: true, allowed: body.code ? body.code === "ABCDE-FGHJK" : body.lineUserId === member }) });
+  const registered = new Set([member]);
+  const bot = await startBot(t, { env, jarvis: (body) => {
+    if (body.lineUserId === offline) return new Response("", { status: 503 });
+    if (body.code === "ABCDE-FGHJK") registered.add(body.lineUserId);
+    return Response.json({ ok: true, allowed: body.code ? body.code === "ABCDE-FGHJK" : registered.has(body.lineUserId) });
+  } });
   let count = 0;
   const send = async (user, text, extra) => {
     await bot.send(textEvent(user, text, extra));
@@ -477,9 +480,19 @@ test("with an owner set, only the owner and registered people reach the AI", asy
   assert.match(await send(stranger, "secret"), /未登録[\s\S]*利用登録/);
   assert.match(await send(offline, "secret"), /確認ができませんでした/);
   const group = { source: { type: "group", groupId: "G1", userId: stranger } };
-  const refused = await send(stranger, "利用登録 ABCDE-FGHJK", group); // codes are not accepted in a group
+  const refused = await send(stranger, "hello all", group);
   assert.match(refused, /未登録/);
   assert.doesNotMatch(refused, /Uccc/);
+  // Codes and names never reach the AI, also from people who may use it.
+  const forwarded = "「山田」さんのコードを発行しました。\n\n利用登録 ABCDE-FGHJK";
+  for (const user of [owner, member, stranger]) {
+    for (const text of ["利用登録 ABCDE-FGHJK", "利用登録のコードは ABCDE です", forwarded, "利用者を発行 山田", "利用者を停止　山田"]) {
+      assert.match(await send(user, text, { source: { ...group.source, userId: user } }), /1対1のトーク/, text);
+    }
+  }
+  assert.match(await send(owner, forwarded), /代表者は登録しなくても/);
+  assert.match(await send(owner, "利用者を発行してください 山田"), /次のどれか/);
+  assert.match(await send(member, "利用登録のコードは ABCDE です"), /コードを付けて/);
   assert.match(await send(stranger, "利用登録 ZZZZZ-ZZZZZ"), /使えません/);
   assert.match(await send(stranger, "利用登録 ABCDE-FGHJK"), /登録しました/);
   assert.equal(await send(stranger, "now"), "answer:now");

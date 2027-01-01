@@ -62,7 +62,8 @@ function doPost(e) {
     if (data.action === "stopLineAccess") return stopLineAccess(ss, data);
 
     const sheetName = String(data.sheetName || "");
-    const sheet = ss.getSheetByName(sheetName);
+    // 利用者の登録は、専用の操作だけで読み書きする。
+    const sheet = sheetName === ACCESS_SHEET ? null : ss.getSheetByName(sheetName);
     if (!sheet) return output({ ok: false, error: "Sheet not found" });
 
     if (data.action === "readRows") {
