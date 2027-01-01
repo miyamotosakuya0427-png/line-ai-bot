@@ -490,6 +490,11 @@ test("with an owner set, only the owner and registered people reach the AI", asy
       assert.match(await send(user, text, { source: { ...group.source, userId: user } }), /1対1のトーク/, text);
     }
   }
+  for (const text of ["ABCDE-FGHJK", "このコードは ABCDE-FGHJK です", "ＡＢＣＤＥ－ＦＧＨＪＫ"]) {
+    assert.match(await send(member, text), /コードだけでは/, text);
+    assert.match(await send(member, text, { source: { ...group.source, userId: member } }), /1対1のトーク/, text);
+  }
+  assert.equal(await send(owner, "電話は22222-33333、after-sales"), "answer:電話は22222-33333、after-sales");
   assert.match(await send(owner, forwarded), /代表者は登録しなくても/);
   assert.match(await send(owner, "利用者を発行してください 山田"), /次のどれか/);
   assert.match(await send(member, "利用登録のコードは ABCDE です"), /コードを付けて/);
@@ -498,5 +503,5 @@ test("with an owner set, only the owner and registered people reach the AI", asy
   assert.equal(await send(stranger, "now"), "answer:now");
   assert.match(await send(owner, "使い方"), /利用者を発行/);
   assert.doesNotMatch(await send(member, "使い方"), /利用者を発行/);
-  assert.deepEqual(bot.asked, ["hello", "hi", "now"]);
+  assert.deepEqual(bot.asked, ["hello", "hi", "電話は22222-33333、after-sales", "now"]);
 });

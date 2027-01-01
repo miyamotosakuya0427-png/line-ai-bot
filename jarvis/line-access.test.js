@@ -128,11 +128,33 @@ test("a stop works at once, also when its answer is lost or other answers arrive
     assert.match((await app.say(OWNER, "利用者を停止 渡辺")).text, /停止しました/);
     release();
     if (action === "check") assert.equal(await late, "unknown");
-    else await late;
+    else assert.match(await late, /確認できませんでした/);
     globalThis.fetch = realFetch;
     assert.equal(await app.check(OTHER), "denied", action);
     t.mock.timers.setTime((clock += 3600_000));
   }
+});
+
+test("nobody is let in while a stop is being carried out", async (t) => {
+  const app = await start(t);
+  await app.redeem(STAFF, await app.issue("小林"));
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const releases = [];
+  globalThis.fetch = async (url, options) => {
+    // The stop has not reached the sheet yet.
+    if (String(url).endsWith("/access/stop")) await new Promise((resolve) => releases.push(resolve));
+    return realFetch(url, options);
+  };
+  const first = app.say(OWNER, "利用者を停止 別の人");
+  const second = app.say(OWNER, "利用者を停止 小林");
+  assert.equal(await app.check(STAFF), "unknown");
+  releases[0]();
+  await first;
+  assert.equal(await app.check(STAFF), "unknown"); // the other stop is still running
+  releases[1]();
+  await second;
+  assert.equal(await app.check(STAFF), "denied");
 });
 
 test("the access sheet cannot be read or written as an ordinary sheet", async (t) => {

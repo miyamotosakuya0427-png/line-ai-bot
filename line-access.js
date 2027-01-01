@@ -14,11 +14,14 @@ const CODE = /利用登録[\s:：]*([A-Za-z0-9Ａ-Ｚａ-ｚ０-９]{5}[\s\-ー�
 // Messages that may hold a code or a name. They never reach the AI, whatever the rest says.
 const REGISTER = /^利用登録/;
 const MANAGE = /^利用者(?:一覧|を?(?:発行|追加|停止))/;
+// A code on its own, written as it was issued. One letter is needed, so a number is not a code.
+const BARE_CODE = /(?<![A-Z0-9])(?=[2-9-]*[A-Z])[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}(?![A-Z0-9])/;
 const UNCONFIRMED = "確認できませんでした。少し待ってから、もう一度送ってください。";
 
 // Only refusals are remembered, so that a stopped person is refused at once.
 const denied = new Map();
 let stops = 0;
+let stopping = 0;
 
 const ownerId = () => (process.env.LINE_OWNER_USER_ID || "").trim();
 const isOwnerMode = () => Boolean(ownerId());
@@ -47,10 +50,15 @@ async function checkSender(source) {
     return "denied";
   }
   // The answer may be from before someone was stopped.
-  return before === stops ? "allowed" : "unknown";
+  return isCurrent(before) ? "allowed" : "unknown";
 }
 
-const isReserved = (message) => isOwnerMode() && (REGISTER.test(message) || CODE.test(message) || MANAGE.test(message));
+// Whether nobody was stopped since "before", and nobody is being stopped now.
+const isCurrent = (before) => stopping === 0 && before === stops;
+
+const hasBareCode = (message) => BARE_CODE.test(message.normalize("NFKC").replace(/[ー－‐‑–−]/g, "-"));
+const isReserved = (message) => isOwnerMode() &&
+  (REGISTER.test(message) || CODE.test(message) || MANAGE.test(message) || hasBareCode(message));
 
 // Answers a reserved message, or resolves to null when it is for handleCommand.
 async function answerReserved(message, source) {
@@ -58,7 +66,8 @@ async function answerReserved(message, source) {
   if (!isDirect(source)) {
     return { text: "利用者の登録と管理は、このアカウントとの1対1のトークで送ってください。ここにコードを送った場合は、代表者に新しいコードを発行してもらってください。" };
   }
-  return REGISTER.test(message) || CODE.test(message) ? redeem(message, source.userId) : null;
+  if (REGISTER.test(message) || CODE.test(message)) return redeem(message, source.userId);
+  return MANAGE.test(message) ? null : { text: "コードだけでは登録できません。登録する本人が「利用登録 コード」の形で送ってください。" };
 }
 
 async function redeem(message, userId) {
@@ -66,8 +75,10 @@ async function redeem(message, userId) {
   const code = CODE.exec(message)?.[1];
   if (!code) return { text: "代表者から受け取ったコードを付けて送ってください。\n例: 利用登録 ABCDE-FGHJK" };
   if (!isConfigured()) return { text: UNCONFIRMED };
+  const before = stops;
   const { result } = await callJarvis("/v1/line-bot/access/redeem", { lineUserId: userId, code });
   if (result?.allowed === true) {
+    if (!isCurrent(before)) return { text: UNCONFIRMED };
     denied.delete(userId);
     return { text: "登録しました。「使い方」と送ると、できることを表示します。" };
   }
@@ -109,10 +120,15 @@ async function handleCommand(message, userId) {
     if (!result?.code) return { text: "発行を確認できませんでした。少し待ってから、もう一度送ってください。前のコードは使えなくなります。" };
     return { text: `「${name}」さんのコードを発行しました。24時間以内に1回だけ使えます。\n\n本人だけに、次の1行を伝えてください。本人がこのアカウントに送ると登録されます。\n\n利用登録 ${result.code}` };
   }
-  // Counted before and after, so that an answer that arrives meanwhile lets nobody in.
-  stops++;
-  const result = await call("stop", { name });
-  stops++;
+  // An answer that arrives during the stop, or was asked for before its end, lets nobody in.
+  stopping++;
+  let result;
+  try {
+    result = await call("stop", { name });
+  } finally {
+    stopping--;
+    stops++;
+  }
   if (typeof result?.stopped !== "boolean") return { text: UNCONFIRMED };
   return { text: result.stopped ? `「${name}」さんの利用を停止しました。` : `「${name}」さんは見つかりませんでした。「利用者一覧」で名前を確認してください。` };
 }
