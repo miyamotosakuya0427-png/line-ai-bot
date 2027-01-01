@@ -3,7 +3,7 @@
 // other employees only themselves. This is a summary, not a payroll calculation.
 const { readAllRows } = require("./sheet-rows");
 const { DAILY_REPORT_SHEET, EMPLOYEE_SHEET, readDailyReports, readEmployees, countUnreadableReports } = require("./company-reader");
-const { parseDate, inPeriod } = require("./financial-sheet-reader");
+const { parseDate, inPeriod, plainSiteName } = require("./financial-sheet-reader");
 const { requireLink, requireAdmin, readActiveLinks } = require("./line-finance-entry");
 
 function fail(statusCode, message) {
@@ -44,8 +44,8 @@ function summarizeAttendance(reports) {
     const { days } = people.get(report.employeeId);
     if (!days.has(report.workDate)) days.set(report.workDate, []);
     days.get(report.workDate).push(time);
-    const site = report.siteName || "現場の記載なし";
-    if (!sites.has(site)) sites.set(site, { name: site, workers: 0, seen: new Set(), overlaps: 0 });
+    const site = plainSiteName(report.siteName || "");
+    if (!sites.has(site)) sites.set(site, { name: report.siteName || "現場の記載なし", workers: 0, seen: new Set(), overlaps: 0 });
     const total = sites.get(site);
     total.workers += report.workerCount;
     if (total.seen.has(report.workDate)) total.overlaps++;

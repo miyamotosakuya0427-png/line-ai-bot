@@ -83,3 +83,13 @@ test("figures that an older JARVIS server does not send yet are left out", async
   reply({ scope: "own", person: { minutes: 540, days: [{ date: "2026-12-01", minutes: 540, overlapping: false }] } });
   assert.match(await ask(STAFF, "勤怠"), /作業時間:9時間\(休憩を除く\)\n\n1日 9時間/);
 });
+
+test("one site written in different ways is one site, and the same people written twice are pointed out", async (t) => {
+  const { ask } = await start(t, [
+    report("2026-12-01", "EMP901", "08:00", "17:00", { workers: 2 }), report("2026-12-01", "EMP902", "08:00", "17:00", { site: "Ａ 邸", workers: 2 }),
+    report("2026-12-02", "EMP901", "08:00", "17:00", { site: "B邸" })
+  ]);
+  const text = await ask(ADMIN, "今月の勤怠");
+  assert.match(text, /・A邸 4人\(重複の可能性あり\)\n・B邸 1人\n/);
+  assert.doesNotMatch(text, /Ａ/);
+});
