@@ -8,14 +8,14 @@ const IDLE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 let lastContact = 0;
 
-// JARVIS never answers the bot with 429. It comes from the host in front of it while JARVIS
-// is asleep, so it does not show that JARVIS is awake: the next message after a minute wakes it again.
+// A 429 does not show that JARVIS is awake: none of its paths for the bot answer with it, and it was
+// seen while JARVIS had not started. The next message after a minute wakes it again.
 function noteAnswer(status) {
   lastContact = status === 429 ? Date.now() - IDLE_MS + RETRY_MS : Date.now();
 }
 
 function wakeUpText() {
-  return `JARVISが眠っていて、起動できていないようです(番号429)。\n\n1. 下のリンクをブラウザで開く\n2. 1分ほど待ち、「running」と出るのを確認する\n3. 15分以内に、ここへ戻ってもう一度試す\n\n${new URL("/health", process.env.JARVIS_BASE_URL)}`;
+  return `JARVISが起動待ちか、アクセスの制限がかかっている可能性があります(番号429)。原因は分かっていません。次の方法で直ることがあります。\n\n1. 下のリンクをブラウザで開く\n2. 1分ほど待ち、「running」と出るのを確認する\n3. 15分以内に、ここへ戻ってもう一度試す\n\n${new URL("/health", process.env.JARVIS_BASE_URL)}`;
 }
 
 function isConfigured() {
@@ -66,7 +66,7 @@ async function wakeJarvis() {
 // does not help then: usually a sheet has other headers than expected.
 function notConfirmed(name, status, choices, button = "登録") {
   if (status === 429) {
-    return { text: `${name}は、まだ行われていません。${wakeUpText()}\n\nその後に、もう一度${button}を押してください。二重には登録されません。`, choices };
+    return { text: `${name}を確認できませんでした。${wakeUpText()}\n\nその後に、もう一度${button}を押してください。二重には登録されません。`, choices };
   }
   return status === 400
     ? {

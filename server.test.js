@@ -466,6 +466,7 @@ test("an answer of 429 does not count as JARVIS being awake, and the bot says ho
   const text = await send("接続確認");
   assert.match(text, /429[\s\S]*https:\/\/jarvis\.test\/health/);
   assert.doesNotMatch(text, /環境変数/);
+  assert.match(text, /起動待ちか、アクセスの制限[\s\S]*原因は分かっていません/);
   assert.equal(bot.wakes(), 1);
   await send("hello");
   assert.equal(bot.wakes(), 1); // not for every message
@@ -474,6 +475,6 @@ test("an answer of 429 does not count as JARVIS being awake, and the bot says ho
   assert.equal(bot.wakes(), 2);
   const { notConfirmed } = require("./jarvis-client");
   const entry = notConfirmed("売上の登録", 429, ["登録"]);
-  assert.match(entry.text, /まだ行われていません[\s\S]*\/health[\s\S]*もう一度登録を押して/);
+  assert.match(entry.text, /^売上の登録を確認できませんでした。[\s\S]*\/health[\s\S]*もう一度登録を押して/);
   assert.deepEqual(entry.choices, ["登録"]);
 });
