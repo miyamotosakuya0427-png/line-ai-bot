@@ -94,6 +94,27 @@ test("a failed save is retried with the same record ID", async (t) => {
   assert.equal(writes[0].row[0], writes[1].row[0]);
 });
 
+test("an entry answered with 429 is not called unsaved, and is retried with the same record ID", async (t) => {
+  const { writes } = await start(t);
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const sent = [];
+  // The first answer is lost on the way, after JARVIS has already saved the entry.
+  globalThis.fetch = async (url, options) => {
+    const response = await realFetch(url, options);
+    sent.push(JSON.parse(options.body));
+    return sent.length === 1 ? new Response("", { status: 429 }) : response;
+  };
+  await draft("経費 1", ADMIN, EXPENSE);
+  const first = await bot.handleCommand("経費を登録", ADMIN);
+  assert.match(first.text, /確認できませんでした[\s\S]*二重には登録されません/);
+  assert.doesNotMatch(first.text, /まだ行われて/);
+  assert.deepEqual(first.choices, ["経費を登録", "経費をやめる"]);
+  assert.match((await bot.handleCommand("経費を登録", ADMIN)).text, /登録しました/);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(writes[0].row[0], writes[1].row[0]);
+});
+
 test("amounts are never guessed, and assumptions are shown", async (t) => {
   await start(t);
   assert.match((await draft("経費 1", ADMIN, { ...EXPENSE, amountYen: null })).text, /金額/);

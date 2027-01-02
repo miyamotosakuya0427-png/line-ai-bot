@@ -2,7 +2,7 @@
 
 // Who may use the LINE bot when LINE_OWNER_USER_ID is set: the owner, and people who
 // registered with a one-time code that the owner issued here. No AI is used.
-const { callJarvis, isConfigured } = require("./jarvis-client");
+const { callJarvis, wakeIfIdle, isConfigured } = require("./jarvis-client");
 
 const DENIED_TTL_MS = 60 * 1000;
 const MAX_CACHED = 1000;
@@ -43,6 +43,8 @@ async function checkSender(source) {
   if (!/^U[0-9a-f]{32}$/i.test(userId || "")) return "denied";
   if (denied.get(userId) > Date.now()) return "denied";
   if (!isConfigured()) return "denied";
+  // Nobody but the owner can be let in while JARVIS is asleep.
+  wakeIfIdle();
   const before = stops;
   const { result } = await callJarvis("/v1/line-bot/access/check", { lineUserId: userId });
   if (typeof result?.allowed !== "boolean") return "unknown";
