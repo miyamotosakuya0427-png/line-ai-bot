@@ -10,6 +10,7 @@
 // - From 1 January 2027 a payroll report to the municipality (31 January) also counts as the
 //   employee's slip for the tax office; the employee still gets one: users/gensen/hotei/index/minashi.htm
 // - Slips for employees, 31 January, or one month after leaving: taxanswer/hotei/7411.htm
+// - Payroll reports for people who left, 300,000 yen or less: publication/pamph/hotei/tebikihtml/2-2.htm
 // - Full input tax credit, sales up to 500 million yen and 95% taxable: taxanswer/shohi/6401.htm
 const { readAllRows } = require("./sheet-rows");
 const { SALES_SHEET, EXPENSE_SHEET } = require("./financial-sheet-reader");
@@ -89,11 +90,11 @@ function listDeadlines({ fiscalEnd, consumption, withholding }, today) {
     const period = `${addDays(fiscalEndIn(y - 1, fiscalEnd), 1)}〜${end}`;
     add(twoMonthsAfter(end), "法人税・地方法人税の申告と納付", period);
     if (consumption !== "免税") add(twoMonthsAfter(end), "消費税の申告と納付", period);
-    add(`${y}-01-31`, "給与支払報告書の提出(市区町村)", `${y - 1}年に支払った給与の分。${y}年1月1日に従業員が住む市区町村へ(年の途中で辞めた人は、退職時の住所)`);
+    add(`${y}-01-31`, "給与支払報告書の提出(市区町村)", `${y - 1}年に支払った給与の分。${y}年1月1日に従業員が住む市区町村へ(年の途中で辞めた人は、退職時の住所)。年の途中で辞めた人で、支払いが30万円以下の分は省略できるが、提出を求める市区町村もある`);
     add(`${y}-01-31`, "法定調書の提出(税務署)", statutoryDetail(y));
     if (withholding === "年2回") {
-      add(`${y}-01-20`, "源泉所得税の納付", `${y - 1}年7〜12月に支払った分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
-      add(`${y}-07-10`, "源泉所得税の納付", `${y}年1〜6月に支払った分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
+      add(`${y}-01-20`, "源泉所得税の納付", `${y - 1}年7〜12月に支払った給与・退職金と、税理士などの報酬の分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
+      add(`${y}-07-10`, "源泉所得税の納付", `${y}年1〜6月に支払った給与・退職金と、税理士などの報酬の分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
     }
   }
   if (withholding === "毎月") {
