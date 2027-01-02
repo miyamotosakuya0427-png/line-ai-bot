@@ -59,7 +59,7 @@ function showFiscalEnd(value) {
 const showSettings = ({ fiscalEnd, consumption, withholding }) =>
   `決算日:${showFiscalEnd(fiscalEnd)}\n消費税:${consumption === "免税" ? "免税" : consumption + "課税"}\n源泉所得税:${withholding}`;
 
-async function handleCommand(message, userId, now = Date.now()) {
+async function handleCommand(message, userId) {
   const text = normalize(message);
   if (text === "税務") {
     return { text: `税務でできること(管理者だけ)\n\n・税金の期限 … 申告と納付の期限\n・消費税の試算 … 今期の途中までの目安\n・前期の消費税の試算\n・税務設定 … 決算日などの登録\n\n${NOTE}`, choices: [...CHOICES, "税務設定"] };
@@ -71,7 +71,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   if (text === CANCEL) return { text: drafts.delete(userId) ? "税務設定の登録をやめました。" : "登録待ちの税務設定はありません。" };
   if (text === SAVE) {
     const draft = drafts.get(userId);
-    if (draft && draft.expiresAt > now) return save(draft, userId);
+    if (draft && draft.expiresAt > Date.now()) return save(draft, userId);
     drafts.delete(userId);
     return { text: "登録待ちの税務設定はありません。もう一度、内容を送ってください。" };
   }
@@ -81,10 +81,10 @@ async function handleCommand(message, userId, now = Date.now()) {
   const withholding = /毎月|年2回/.exec(text.replace("年二回", "年2回"))?.[0];
   const missing = [!fiscalEnd && "決算日", !consumption && "消費税", !withholding && "源泉所得税"].filter(Boolean);
   if (missing.length) return { text: `次の項目が分かりませんでした:${missing.join("、")}\n\n${SETUP}` };
-  for (const [key, old] of drafts) if (old.expiresAt <= now) drafts.delete(key);
+  for (const [key, old] of drafts) if (old.expiresAt <= Date.now()) drafts.delete(key);
   if (drafts.size >= MAX_DRAFTS) drafts.delete(drafts.keys().next().value);
   const entry = { settingId: "TX-" + crypto.randomUUID(), fiscalEnd, consumption, withholding };
-  drafts.set(userId, { entry, expiresAt: now + DRAFT_TTL_MS });
+  drafts.set(userId, { entry, expiresAt: Date.now() + DRAFT_TTL_MS });
   return {
     text: `この内容で登録しますか?\n\n${showSettings(entry)}\n\n決算日は、定款か前回の申告書で確かめてください。${fiscalEnd === "02-28" ? "\n月末の場合は「2月末」と送り直してください。うるう年の計算が変わります。" : ""}`,
     choices: [SAVE, CANCEL]

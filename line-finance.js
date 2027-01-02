@@ -58,7 +58,7 @@ function handles(message, source) {
 const draftKey = (name, userId) => name + ":" + userId;
 
 // Returns null when the message is a new entry that needs the AI.
-async function handleCommand(message, userId, now = Date.now()) {
+async function handleCommand(message, userId) {
   const name = nameOf(message);
   const key = draftKey(name, userId);
   if (message === name) return { text: KINDS[name].help };
@@ -71,7 +71,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   if (review) return reviewRequest(review[1], review[2], userId);
   if (message !== saveLabel(name)) return null;
   const draft = drafts.get(key);
-  if (!draft || draft.expiresAt <= now) {
+  if (!draft || draft.expiresAt <= Date.now()) {
     drafts.delete(key);
     return { text: `登録待ちの${name}はありません。もう一度、内容を送ってください。` };
   }
@@ -226,11 +226,11 @@ async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
     return { text: "金額が大きすぎるか、文章が長すぎます。内容を確認して送り直してください。" };
   }
 
-  for (const [other, draft] of drafts) if (draft.expiresAt <= now) drafts.delete(other);
+  for (const [other, draft] of drafts) if (draft.expiresAt <= Date.now()) drafts.delete(other);
   if (drafts.size >= MAX_DRAFTS) drafts.delete(drafts.keys().next().value);
   drafts.set(key, {
     entry: { ...entry, kind, recordId: prefix + crypto.randomUUID() },
-    expiresAt: now + DRAFT_TTL_MS
+    expiresAt: Date.now() + DRAFT_TTL_MS
   });
   return { text: describe(name, entry, assumed, now), choices: [saveLabel(name), cancelLabel(name)] };
 }
