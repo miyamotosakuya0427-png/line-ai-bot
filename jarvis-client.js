@@ -1,5 +1,8 @@
 "use strict";
-// Calls the JARVIS server on behalf of the LINE bot.
+// Calls the JARVIS server on behalf of the LINE bot. With the spreadsheet settings on the bot,
+// JARVIS runs inside the bot's own process. Otherwise the separate JARVIS server is called, which
+// sleeps when idle and may refuse to be woken by the bot.
+const crypto = require("node:crypto");
 const { errorName } = require("./safe-log");
 
 const TIMEOUT_MS = 40_000;
@@ -7,6 +10,7 @@ const TIMEOUT_MS = 40_000;
 const IDLE_MS = 10 * 60 * 1000;
 const RETRY_MS = 60 * 1000;
 let lastContact = 0;
+let inside = null;
 
 // A 429 does not show that JARVIS is awake: none of its paths for the bot answer with it, and it was
 // seen while JARVIS had not started. The next message after a minute wakes it again.
@@ -18,8 +22,37 @@ function wakeUpText() {
   return `JARVISが起動待ちか、アクセスの制限がかかっている可能性があります(番号429)。原因は分かっていません。次の方法で直ることがあります。\n\n1. 下のリンクをブラウザで開く\n2. 1分ほど待ち、「running」と出るのを確認する\n3. 15分以内に、ここへ戻ってもう一度試す\n\n${new URL("/health", process.env.JARVIS_BASE_URL)}`;
 }
 
+function runsInside() {
+  return Boolean(process.env.JARVIS_SHEETS_URL && process.env.JARVIS_SHEETS_TOKEN);
+}
+
+// Only this process can reach it: it listens on the loopback address, with a token made for this
+// start. Everything that the LINE bot does not use stays switched off.
+function startInside() {
+  const settings = [process.env.JARVIS_SHEETS_URL, process.env.JARVIS_SHEETS_TOKEN];
+  if (inside?.settings.every((value, index) => value === settings[index])) return inside.ready;
+  const token = crypto.randomBytes(32).toString("hex");
+  const ready = (async () => {
+    const { createServer } = require("./jarvis/server");
+    const server = createServer({
+      token: "", ownerToken: "", lineBotToken: token, sheetsUrl: settings[0], sheetsToken: settings[1], lineLoginChannelId: "", liffId: ""
+    });
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    server.unref();
+    return { baseUrl: "http://127.0.0.1:" + server.address().port, token };
+  })();
+  const started = { settings, ready };
+  inside = started;
+  ready.catch(() => { if (inside === started) inside = null; });
+  return ready;
+}
+
+function connection() {
+  return runsInside() ? startInside() : { baseUrl: process.env.JARVIS_BASE_URL, token: process.env.JARVIS_LINE_BOT_TOKEN };
+}
+
 function isConfigured() {
-  return Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
+  return runsInside() || Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
 }
 
 // "result" is null unless JARVIS confirmed the request, so callers must treat
@@ -27,11 +60,12 @@ function isConfigured() {
 async function callJarvis(path, body) {
   let status = 0;
   try {
-    const response = await fetch(new URL(path, process.env.JARVIS_BASE_URL), {
+    const { baseUrl, token } = await connection();
+    const response = await fetch(new URL(path, baseUrl), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": "Bearer " + process.env.JARVIS_LINE_BOT_TOKEN
+        "Authorization": "Bearer " + token
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS)
@@ -51,6 +85,10 @@ async function callJarvis(path, body) {
 async function wakeJarvis() {
   if (!isConfigured()) return;
   lastContact = Date.now();
+  if (runsInside()) {
+    await startInside().catch((error) => console.error("JARVIS did not start inside the bot", { name: errorName(error) }));
+    return;
+  }
   try {
     const { status } = await fetch(new URL("/health", process.env.JARVIS_BASE_URL), { signal: AbortSignal.timeout(90_000) });
     noteAnswer(status);
@@ -88,4 +126,4 @@ function wakeIfIdle() {
   if (Date.now() - lastContact >= IDLE_MS) void wakeJarvis();
 }
 
-module.exports = { callJarvis, notConfirmed, inConflict, wakeUpText, wakeJarvis, wakeIfIdle, isConfigured };
+module.exports = { callJarvis, notConfirmed, inConflict, wakeUpText, wakeJarvis, wakeIfIdle, isConfigured, runsInside };

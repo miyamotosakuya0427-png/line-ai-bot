@@ -16,9 +16,12 @@
 | `OPENAI_API_KEY` | はい | OpenAI |
 | `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。未設定なら誰でも使える |
 | `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
-| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報・経費・売上を登録できる |
+| `JARVIS_SHEETS_URL` / `JARVIS_SHEETS_TOKEN` | | おすすめ。JARVISと同じ値を両方設定すると、LINEで日報・経費・売上を登録できる。JARVISの処理をLINE Botの中で動かすので、JARVISが眠っていても使える |
+| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 上の2つがないときの接続先。別のサーバーで動くJARVISを使う |
 
 ## LINEでの日報の登録・訂正・取消
+
+LINE Botに `JARVIS_SHEETS_URL` と `JARVIS_SHEETS_TOKEN` を設定した場合、1と2は不要です。
 
 1. 32文字以上のランダムな英数字を作り、LINE BotとJARVISの両方に `JARVIS_LINE_BOT_TOKEN` として設定する。
 2. LINE Botに、JARVISのURLを `JARVIS_BASE_URL` として設定する。
