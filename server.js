@@ -165,14 +165,14 @@ function claimEvent(eventId, now = Date.now()) {
   return true;
 }
 
-// LINE may redeliver a message late and out of order. An old "save" must not
+// LINE may deliver a message late and out of order. An old "save" must not
 // confirm a draft made after it, and an old entry must not replace a newer one.
 function isOutdated(event) {
   const userId = event.source?.userId;
   const sentAt = event.timestamp;
   if (!userId || !Number.isFinite(sentAt)) return false;
   const latest = latestEventTimes.get(userId);
-  if (latest !== undefined && sentAt < latest) return event.deliveryContext?.isRedelivery === true;
+  if (latest !== undefined && sentAt < latest) return true;
   latestEventTimes.delete(userId);
   if (latestEventTimes.size >= MAX_DEDUPE_ENTRIES) latestEventTimes.delete(latestEventTimes.keys().next().value);
   latestEventTimes.set(userId, sentAt);
@@ -242,16 +242,18 @@ async function processEvent(event) {
       return;
     }
     wakeIfIdle();
+    // "Today" is the day the message was sent, even if it arrives after midnight.
+    const sentAt = Number.isFinite(event.timestamp) ? event.timestamp : Date.now();
     // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
     const form = chatForms.find((item) => item.handles(message, event.source));
     const outdated = isOutdated(event);
     if (form && outdated) {
-      console.info("Outdated LINE redelivery ignored");
+      console.info("Outdated LINE message ignored");
       await replyToLINE(event.replyToken, "前に送られたメッセージが遅れて届いたため、処理しませんでした。必要な場合は、もう一度送ってください。");
       return;
     }
     if (form) {
-      const result = await form.handleCommand(message, event.source.userId);
+      const result = await form.handleCommand(message, event.source.userId, sentAt);
       if (result) {
         await replyToLINE(event.replyToken, result.text, result.choices);
         return;
@@ -263,7 +265,7 @@ async function processEvent(event) {
       return;
     }
     if (form) {
-      const result = await form.createDraft(message, event.source.userId, requestOpenAI);
+      const result = await form.createDraft(message, event.source.userId, requestOpenAI, sentAt);
       await replyToLINE(event.replyToken, result.text, result.choices);
       return;
     }
