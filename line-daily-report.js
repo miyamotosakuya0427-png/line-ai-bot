@@ -13,6 +13,9 @@ const SAVE = "日報を登録";
 const CANCEL = "日報をやめる";
 const CONFIRM = { correct: "日報の訂正を確定", cancel: "日報の取消を確定" };
 const LIST = /^日報の?(?:(?:訂正|修正|取消|取り消し)|一覧[\s::、]*([\s\S]*))$/;
+// "今日の日報 ..." is a report too, but only when its contents follow.
+const DATED = /^(?:今日|本日|昨日|一昨日|おととい|(?:\d{4}年)?\d{1,2}(?:月\d{1,2}日|\/\d{1,2}))(?:\s*\([月火水木金土日]\))?\s*の?\s*日報(?:$|[\s::、][\s\S]*\d)/;
+const isDated = (message) => DATED.test(message.normalize("NFKC"));
 const PAGE_SIZE = 5;
 const SELECT = /^日報(訂正|取消) (DR-[\w-]{1,60})$/;
 const CORRECTION = /^日報の?(訂正|修正)[\s::、]+/;
@@ -60,7 +63,7 @@ const SCHEMA = {
 // Reports are personal, so they are accepted only in a one-to-one chat.
 function handles(message, source) {
   return isConfigured() && source?.type === "user" && Boolean(source.userId) &&
-    message.startsWith("日報");
+    (message.startsWith("日報") || isDated(message));
 }
 
 function currentDraft(userId, now = Date.now()) {
@@ -80,7 +83,7 @@ function remember(userId, draft, now = Date.now()) {
 
 // Returns null when the message is a report or a correction that needs the AI.
 async function handleCommand(message, userId) {
-  if (/^日報(の?(使い方|書き方|ヘルプ))?$/.test(message)) return { text: HELP };
+  if (/^日報(の?(使い方|書き方|ヘルプ))?$/.test(message) || (isDated(message) && message.endsWith("日報"))) return { text: HELP };
   const list = LIST.exec(message);
   if (list) return listReports(list[1] || "", userId);
   const selected = SELECT.exec(message);
