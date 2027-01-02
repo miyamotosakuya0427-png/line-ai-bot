@@ -22,8 +22,9 @@ const DEFAULT_USER_DAILY_LIMIT = 50;
 const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
 const latestEventTimes = new Map();
-// When each sender was last shown the contents that a button such as 日報を登録 saves.
-const shownTimes = new Map();
+// The latest preview for each sender and button such as 日報を登録: { shownAt }. Every
+// preview has its own object, so a late answer for an old one cannot change a newer one.
+const previews = new Map();
 // Results of a save that could not be sent, shown when the same button is pressed again.
 const lostAnswers = new Map();
 const CONFIRM = /(?:を登録|を確定)$/;
@@ -180,7 +181,7 @@ const confirmKey = (userId, text) => userId + " " + text.normalize("NFKC");
 
 // Sends a form's answer. New contents can be saved only once they have been shown:
 // until the reply succeeds, a button from an earlier preview is refused.
-async function replyFromForm(event, message, result) {
+async function replyFromForm(event, message, result, pressed) {
   const { text, choices = [] } = result;
   const userId = event.source.userId;
   if (CONFIRM.test(message)) {
@@ -188,19 +189,20 @@ async function replyFromForm(event, message, result) {
       await replyToLINE(event.replyToken, text, choices);
     } catch (error) {
       // Finished, but the sender does not know. Offering the same button means it is not finished.
-      if (!choices.includes(message)) setLimited(lostAnswers, confirmKey(userId, message), result);
+      if (!choices.includes(message) && previews.get(confirmKey(userId, message)) === pressed) setLimited(lostAnswers, confirmKey(userId, message), result);
       throw error;
     }
     return;
   }
   const keys = choices.map((choice) => choice.text || choice)
     .filter((choice) => CONFIRM.test(choice)).map((choice) => confirmKey(userId, choice));
+  const preview = { shownAt: Infinity };
   for (const key of keys) {
     lostAnswers.delete(key);
-    setLimited(shownTimes, key, Infinity);
+    setLimited(previews, key, preview);
   }
   await replyToLINE(event.replyToken, text, choices);
-  for (const key of keys) setLimited(shownTimes, key, Date.now());
+  preview.shownAt = Date.now();
 }
 
 // LINE may deliver a message late and out of order. An old "save" must not
@@ -288,7 +290,8 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, "前に送られたメッセージが遅れて届いたため、処理しませんでした。必要な場合は、もう一度送ってください。");
       return;
     }
-    if (form && sentAt < shownTimes.get(confirmKey(event.source.userId, message))) {
+    const pressed = form && previews.get(confirmKey(event.source.userId, message));
+    if (pressed && sentAt < pressed.shownAt) {
       await replyToLINE(event.replyToken, "確認の内容を表示する前に送られたため、まだ登録していません。\n最後に表示された内容を確かめて、もう一度送ってください。進まない場合は、内容から送り直してください。", [message]);
       return;
     }
@@ -298,7 +301,7 @@ async function processEvent(event) {
       lostAnswers.delete(key);
       const result = lost || await form.handleCommand(message, event.source.userId, sentAt);
       if (result) {
-        await replyFromForm(event, message, result);
+        await replyFromForm(event, message, result, pressed);
         console.info("LINE event processed", { type: event.type, handled: "form" });
         return;
       }
