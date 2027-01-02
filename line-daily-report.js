@@ -82,14 +82,14 @@ function remember(userId, draft, now = Date.now()) {
 }
 
 // Returns null when the message is a report or a correction that needs the AI.
-async function handleCommand(message, userId) {
+async function handleCommand(message, userId, now = Date.now()) {
   if (/^日報(の?(使い方|書き方|ヘルプ))?$/.test(message) || (isDated(message) && message.endsWith("日報"))) return { text: HELP };
   const list = LIST.exec(message);
-  if (list) return listReports(list[1] || "", userId);
+  if (list) return listReports(list[1] || "", userId, now);
   const selected = SELECT.exec(message);
-  if (selected) return selectReport(selected[1] === "訂正" ? "correct" : "cancel", selected[2], userId);
+  if (selected) return selectReport(selected[1] === "訂正" ? "correct" : "cancel", selected[2], userId, now);
 
-  const draft = currentDraft(userId);
+  const draft = currentDraft(userId, now);
   if (message === CANCEL) {
     drafts.delete(userId);
     const reading = turns.cancel(userId);
@@ -171,8 +171,8 @@ function parseSearch(text, now = Date.now()) {
   return { page, search };
 }
 
-async function listReports(text, userId) {
-  const parsed = parseSearch(text);
+async function listReports(text, userId, now) {
+  const parsed = parseSearch(text, now);
   if (!parsed) return { text: "日付を確認してください。例)日報一覧 12月20日" };
   const { page, search } = parsed;
   const { reports, total, scope, problem } = await fetchReports(userId, { ...search, offset: (page - 1) * PAGE_SIZE });
@@ -203,7 +203,7 @@ async function listReports(text, userId) {
   };
 }
 
-async function selectReport(operation, reportId, userId) {
+async function selectReport(operation, reportId, userId, now) {
   // Loading takes time, so a message sent meanwhile replaces this choice, and this
   // choice replaces any earlier message the AI is still reading.
   const { answer, current: isCurrent } = await turns.run(userId, () => fetchReports(userId, { reportId }));
@@ -217,10 +217,10 @@ async function selectReport(operation, reportId, userId) {
   const author = scope === "all" ? `記入者:${current.employeeName}\n` : "";
   const details = author + reportLines(current).join("\n");
   if (operation === "cancel") {
-    remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() });
+    remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() }, now);
     return { text: `この日報を取り消しますか?\n\n${details}`, choices: [CONFIRM.cancel, CANCEL] };
   }
-  remember(userId, { operation, reportId, version, author, current });
+  remember(userId, { operation, reportId, version, author, current }, now);
   return {
     text: `この日報を訂正します。\n\n${details}\n\n「日報訂正」に続けて、直す所だけを送ってください。\n例)日報訂正 終了を18時、人数を4人に`,
     choices: [CANCEL]
