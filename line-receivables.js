@@ -50,16 +50,16 @@ function handles(message, source) {
     LIST.test(message.normalize("NFKC")) || SELECT.test(message) || isInvoiceEntry(message) || isPaymentEntry(message);
 }
 
-function currentDraft(key, now) {
+function currentDraft(key) {
   const draft = drafts.get(key);
-  if (draft && draft.expiresAt <= now) drafts.delete(key);
+  if (draft && draft.expiresAt <= Date.now()) drafts.delete(key);
   return drafts.get(key) || null;
 }
 
-function remember(key, draft, now) {
-  for (const [other, old] of drafts) if (old.expiresAt <= now) drafts.delete(other);
+function remember(key, draft) {
+  for (const [other, old] of drafts) if (old.expiresAt <= Date.now()) drafts.delete(other);
   if (drafts.size >= MAX_DRAFTS) drafts.delete(drafts.keys().next().value);
-  drafts.set(key, { ...draft, expiresAt: now + DRAFT_TTL_MS });
+  drafts.set(key, { ...draft, expiresAt: Date.now() + DRAFT_TTL_MS });
 }
 
 // Returns null when the message is a new invoice that needs the AI.
@@ -67,7 +67,7 @@ async function handleCommand(message, userId, now = Date.now()) {
   const list = LIST.exec(message.normalize("NFKC"));
   if (list) return listUnpaid(list[1], Math.max(1, Number(list[2] || 1)), userId);
   const selected = SELECT.exec(message);
-  if (selected) return selectInvoice(selected[1], userId, now);
+  if (selected) return selectInvoice(selected[1], userId);
   if (message === "請求") return { text: INVOICE_HELP, choices: ["未入金"] };
   if (isInvoiceEntry(message)) return null;
 
@@ -77,7 +77,7 @@ async function handleCommand(message, userId, now = Date.now()) {
     const reading = turns.cancel(key);
     return { text: drafts.delete(key) || reading ? `${name}の登録をやめました。` : `登録待ちの${name}はありません。` };
   }
-  const draft = currentDraft(key, now);
+  const draft = currentDraft(key);
   if (message === "請求を登録") {
     return draft ? saveInvoice(draft, userId) : { text: "登録待ちの請求はありません。もう一度、内容を送ってください。" };
   }
@@ -123,7 +123,7 @@ async function listUnpaid(command, page, userId) {
   };
 }
 
-async function selectInvoice(invoiceId, userId, now) {
+async function selectInvoice(invoiceId, userId) {
   const key = "入金:" + userId;
   const { answer, current } = await turns.run(key, () => callJarvis("/v1/line-bot/invoices/unpaid", { lineUserId: userId, invoiceId }));
   if (!current) return SUPERSEDED;
@@ -133,7 +133,7 @@ async function selectInvoice(invoiceId, userId, now) {
   if (!invoices.length) return { text: "この請求は、入金済みか、シートの確認が必要か、見つかりません。", choices: ["未入金"] };
   if (invoices.length > 1) return { text: "同じ請求IDが複数あるため、LINEでは登録できません。スプレッドシートで直してください。" };
   const [invoice] = invoices;
-  remember(key, { invoice }, now);
+  remember(key, { invoice });
   return {
     text: [invoiceTitle(invoice), `未入金:${yen(invoice.outstandingYen)}`, dueText(invoice), "",
       "「入金」に続けて、日付と金額を送ってください。", "例)入金 今日 50万円 振込"].join("\n"),
@@ -144,7 +144,7 @@ async function selectInvoice(invoiceId, userId, now) {
 function draftPayment(message, { invoice }, userId, now) {
   const key = "入金:" + userId;
   // The new message replaces any earlier amount, even if it turns out incomplete.
-  remember(key, { invoice }, now);
+  remember(key, { invoice });
   const values = { date: [], amountYen: [], method: [] };
   for (const word of message.slice(2).normalize("NFKC").split(/[\s、:]+/).filter(Boolean)) {
     const date = parseDay(word, now);
@@ -165,7 +165,7 @@ function draftPayment(message, { invoice }, userId, now) {
   if (amountYen > invoice.outstandingYen) {
     return { text: `未入金の${yen(invoice.outstandingYen)}より多い金額です。金額か、選んだ請求を確認してください。`, choices };
   }
-  remember(key, { invoice, payment: { paymentId: "PA-" + crypto.randomUUID(), date, amountYen, method } }, now);
+  remember(key, { invoice, payment: { paymentId: "PA-" + crypto.randomUUID(), date, amountYen, method } });
   return {
     text: ["この入金を登録しますか?", "", invoiceTitle(invoice), `入金日:${date}${futureMark(date, now)}`, `入金額:${yen(amountYen)}`,
       ...(method ? [`入金方法:${method}`] : []), `登録後の未入金:${yen(invoice.outstandingYen - amountYen)}`, "",
@@ -267,7 +267,7 @@ async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
   if (entry.amountYen > 1_000_000_000 || Object.entries(LIMITS).some(([field, max]) => entry[field].length > max)) {
     return { text: "金額が大きすぎるか、文章が長すぎます。内容を確認して送り直してください。" };
   }
-  remember(key, { entry }, now);
+  remember(key, { entry });
   const { net, tax, gross } = amounts(entry);
   const assumed = (isAssumed) => isAssumed ? "(記載がないため仮)" : "";
   return {

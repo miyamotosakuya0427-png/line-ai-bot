@@ -37,23 +37,23 @@ function handles(message, source) {
     (["予算", "予算を登録", "予算をやめる"].includes(message) || LIST.test(message.normalize("NFKC")) || Boolean(parseEntry(message)));
 }
 
-async function handleCommand(message, userId, now = Date.now()) {
+async function handleCommand(message, userId) {
   if (message === "予算") return { text: HELP, choices: ["予算一覧"] };
   const list = LIST.exec(message.normalize("NFKC"));
   if (list) return listBudgets(Math.max(1, Number(list[1] || 1)), userId);
   if (message === "予算をやめる") return { text: drafts.delete(userId) ? "予算の登録をやめました。" : "登録待ちの予算はありません。" };
   if (message === "予算を登録") {
     const draft = drafts.get(userId);
-    if (draft && draft.expiresAt > now) return save(draft, userId);
+    if (draft && draft.expiresAt > Date.now()) return save(draft, userId);
     drafts.delete(userId);
     return { text: "登録待ちの予算はありません。もう一度、現場名と金額を送ってください。" };
   }
   const { siteName, amountYen } = parseEntry(message);
   drafts.delete(userId);
   if (siteName.length > 100 || amountYen > 10_000_000_000) return { text: "現場名が長すぎるか、金額が大きすぎます。確認して送り直してください。" };
-  for (const [key, old] of drafts) if (old.expiresAt <= now) drafts.delete(key);
+  for (const [key, old] of drafts) if (old.expiresAt <= Date.now()) drafts.delete(key);
   if (drafts.size >= MAX_DRAFTS) drafts.delete(drafts.keys().next().value);
-  drafts.set(userId, { entry: { budgetId: "BU-" + crypto.randomUUID(), siteName, amountYen }, expiresAt: now + DRAFT_TTL_MS });
+  drafts.set(userId, { entry: { budgetId: "BU-" + crypto.randomUUID(), siteName, amountYen }, expiresAt: Date.now() + DRAFT_TTL_MS });
   return {
     text: `${amountYen ? "この予算を登録しますか?" : "この現場の予算を取り消しますか?"}\n\n現場名:${siteName}\n` +
       `${amountYen ? `予算(税抜):${yen(amountYen)}\n` : ""}\n現場名は、日報や経費と同じ書き方にしてください。違うと、使った金額が集計されません。`,
