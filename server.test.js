@@ -56,7 +56,7 @@ const SECRET = "test-channel-secret";
 const realFetch = globalThis.fetch;
 
 // Starts the real server with OpenAI and LINE replaced by local stubs.
-async function startBot(t, { env = {}, openai, jarvis } = {}) {
+async function startBot(t, { env = {}, openai, jarvis, health = () => Response.json({ ok: true }) } = {}) {
   const settings = {
     LINE_CHANNEL_SECRET: SECRET,
     LINE_CHANNEL_ACCESS_TOKEN: "test-access-token",
@@ -75,7 +75,7 @@ async function startBot(t, { env = {}, openai, jarvis } = {}) {
   const waiters = [];
   let wakes = 0;
   globalThis.fetch = async (url, options) => {
-    if (String(url) === "https://jarvis.test/health") { wakes++; return Response.json({ ok: true }); }
+    if (String(url) === "https://jarvis.test/health") { wakes++; return health(); }
     const body = JSON.parse(options.body);
     if (String(url).startsWith("https://jarvis.test/")) return jarvis(body, options.headers);
     if (url.startsWith("https://api.openai.com/")) {
@@ -454,4 +454,26 @@ test("a message wakes an idle JARVIS once, before it is needed, but not for refu
   t.mock.timers.setTime(Date.now() + 11 * 60_000);
   await send("U-staff", "later");
   assert.equal(bot.wakes(), 2);
+});
+
+test("an answer of 429 does not count as JARVIS being awake, and the bot says how to start it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 48 * 3600_000 });
+  const env = { JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x" };
+  const asleep = () => new Response("", { status: 429 });
+  const bot = await startBot(t, { env, jarvis: asleep, health: asleep });
+  let count = 0;
+  const send = async (text) => { await bot.send(textEvent("U-owner", text)); await bot.waitForReplies(++count); return bot.replies.at(-1).text; };
+  const text = await send("接続確認");
+  assert.match(text, /429[\s\S]*https:\/\/jarvis\.test\/health/);
+  assert.doesNotMatch(text, /環境変数/);
+  assert.equal(bot.wakes(), 1);
+  await send("hello");
+  assert.equal(bot.wakes(), 1); // not for every message
+  t.mock.timers.setTime(Date.now() + 61_000);
+  await send("hello again");
+  assert.equal(bot.wakes(), 2);
+  const { notConfirmed } = require("./jarvis-client");
+  const entry = notConfirmed("売上の登録", 429, ["登録"]);
+  assert.match(entry.text, /まだ行われていません[\s\S]*\/health[\s\S]*もう一度登録を押して/);
+  assert.deepEqual(entry.choices, ["登録"]);
 });

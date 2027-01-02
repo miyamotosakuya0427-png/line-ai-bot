@@ -5,7 +5,18 @@ const { errorName } = require("./safe-log");
 const TIMEOUT_MS = 40_000;
 // The free server sleeps after 15 minutes without a request.
 const IDLE_MS = 10 * 60 * 1000;
+const RETRY_MS = 60 * 1000;
 let lastContact = 0;
+
+// JARVIS never answers the bot with 429. It comes from the host in front of it while JARVIS
+// is asleep, so it does not show that JARVIS is awake: the next message after a minute wakes it again.
+function noteAnswer(status) {
+  lastContact = status === 429 ? Date.now() - IDLE_MS + RETRY_MS : Date.now();
+}
+
+function wakeUpText() {
+  return `JARVISが眠っていて、起動できていないようです(番号429)。\n\n1. 下のリンクをブラウザで開く\n2. 1分ほど待ち、「running」と出るのを確認する\n3. 15分以内に、ここへ戻ってもう一度試す\n\n${new URL("/health", process.env.JARVIS_BASE_URL)}`;
+}
 
 function isConfigured() {
   return Boolean(process.env.JARVIS_BASE_URL && process.env.JARVIS_LINE_BOT_TOKEN);
@@ -26,7 +37,7 @@ async function callJarvis(path, body) {
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
     status = response.status;
-    lastContact = Date.now();
+    noteAnswer(status);
     if (response.ok) return { status, result: await response.json() };
   } catch (error) {
     console.error("JARVIS request failed", { path, name: errorName(error) });
@@ -41,7 +52,9 @@ async function wakeJarvis() {
   if (!isConfigured()) return;
   lastContact = Date.now();
   try {
-    await fetch(new URL("/health", process.env.JARVIS_BASE_URL), { signal: AbortSignal.timeout(90_000) });
+    const { status } = await fetch(new URL("/health", process.env.JARVIS_BASE_URL), { signal: AbortSignal.timeout(90_000) });
+    noteAnswer(status);
+    if (status !== 200) console.error("JARVIS did not wake up", { status });
   } catch (error) {
     lastContact = 0;
     console.error("JARVIS did not wake up", { name: errorName(error) });
@@ -52,6 +65,9 @@ async function wakeJarvis() {
 // save it twice. Status 400 means that the spreadsheet refused it, and only trying again
 // does not help then: usually a sheet has other headers than expected.
 function notConfirmed(name, status, choices, button = "登録") {
+  if (status === 429) {
+    return { text: `${name}は、まだ行われていません。${wakeUpText()}\n\nその後に、もう一度${button}を押してください。二重には登録されません。`, choices };
+  }
   return status === 400
     ? {
       text: `${name}を、スプレッドシートが受け付けませんでした。シートの見出しが違う可能性があります。\n\n管理者が「接続確認」と送ると、直す場所が分かります。直した後に、もう一度${button}を押してください。二重には登録されません。`,
@@ -72,4 +88,4 @@ function wakeIfIdle() {
   if (Date.now() - lastContact >= IDLE_MS) void wakeJarvis();
 }
 
-module.exports = { callJarvis, notConfirmed, inConflict, wakeJarvis, wakeIfIdle, isConfigured };
+module.exports = { callJarvis, notConfirmed, inConflict, wakeUpText, wakeJarvis, wakeIfIdle, isConfigured };
