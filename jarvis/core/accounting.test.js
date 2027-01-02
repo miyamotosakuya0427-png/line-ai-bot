@@ -45,6 +45,21 @@ test("entries that need checking are listed, not corrected", () => {
   assert.equal(summary.salesTax[0].count, 2, "possible duplicates are still counted");
 });
 
+test("the same entry written in another width or spacing is still a possible duplicate", () => {
+  const again = expense("E2", "2026-12-02", "ｶﾞｿﾘﾝ", 1000, 100, { partner: "ABC 商店" });
+  again[3] = "Ａ 邸";
+  const { summary } = build({
+    sales: [sale("S1", "2026-12-01", 1000, 100), sale("S2", "2026-12-01", 2000, 200)],
+    expenses: [expense("E1", "2026-12-02", "ガソリン", 1000, 100, { partner: "ＡＢＣ商店" }), again, expense("E3", "2026-12-02", "軽油", 1000, 100, { partner: "ABC商店" })]
+  });
+  assert.deepEqual(summary.issues.map(({ kind, id }) => [kind, id]), [["重複の可能性", "E2"]]);
+  assert.match(summary.issues[0].detail, /^ｶﾞｿﾘﾝ ABC 商店 E1と/, "shown as written in the sheet");
+  assert.equal(summary.expenseTax[0].count, 3, "still counted");
+  assert.deepEqual([summary.held.expenseCount, summary.held.expenseTaxYen, summary.expenseTax[0].netYen, summary.expenseTax[0].taxYen], [0, 0, 3000, 300], "a warning only: nothing is held back");
+  assert.deepEqual(summary.accounts, [{ name: "車両費", netYen: 3000 }]);
+  assert.match(buildJournalCsv(build({ expenses: [expense("E1", "2026-12-02", "ﾚﾝﾀﾙ", 1000, 100, { method: "ｶｰﾄﾞ" })] })), /"賃借料","未払金"/);
+});
+
 test("the journal has balanced entries, reversed for refunds, and unknown accounts are marked", () => {
   const csv = buildJournalCsv(build({
     sales: [sale("S1", "2026-12-01", 1000, 100)],

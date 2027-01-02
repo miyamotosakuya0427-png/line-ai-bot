@@ -2,7 +2,7 @@
 // Material for the bookkeeper and the tax accountant: consumption tax by rate,
 // entries that need checking, and two CSV files. It never states a tax payable:
 // that depends on the filing method, input tax rules and an accountant's review.
-const { SALES_SHEET, EXPENSE_SHEET, PAYMENT_SHEET, SALES_HEADERS, EXPENSE_HEADERS, PAYMENT_HEADERS, parseDate, parseSignedYen, inPeriod, withTaxColumn } = require("./financial-sheet-reader");
+const { SALES_SHEET, EXPENSE_SHEET, PAYMENT_SHEET, SALES_HEADERS, EXPENSE_HEADERS, PAYMENT_HEADERS, plainSiteName, parseDate, parseSignedYen, inPeriod, withTaxColumn } = require("./financial-sheet-reader");
 
 const NOTE = "試算・整理用です。確定した税額や申告書ではありません。申告前に税理士の確認が必要です。";
 const UNKNOWN = "要確認";
@@ -17,8 +17,11 @@ const ACCOUNTS = [
   [/保険/, "保険料"], [/印紙|自動車税|固定資産税/, "租税公課"], [/電話|通信|インターネット|切手/, "通信費"],
   [/電気代|水道(代|料|光熱)|ガス代|光熱/, "水道光熱費"], [/接待|会食/, "接待交際費"], [/工具|消耗|文具|事務用品/, "消耗品費"]
 ];
-const accountFor = (text) => ACCOUNTS.find(([pattern]) => pattern.test(text))?.[1] || UNKNOWN;
-const moneyAccount = (method) => /現金/.test(method) ? "現金" : /カード/.test(method) ? "未払金" : /振込|引落|口座/.test(method) ? "普通預金" : UNKNOWN;
+const accountFor = (text) => ACCOUNTS.find(([pattern]) => pattern.test(text.normalize("NFKC")))?.[1] || UNKNOWN;
+function moneyAccount(method) {
+  const text = method.normalize("NFKC");
+  return /現金/.test(text) ? "現金" : /カード/.test(text) ? "未払金" : /振込|引落|口座/.test(text) ? "普通預金" : UNKNOWN;
+}
 
 // The rate whose tax is within 1 yen, the closest one first; null when none is.
 function taxRate(net, tax) {
@@ -79,7 +82,8 @@ function findIssues({ sales, expenses, payments, unreadable, idCount }, today) {
   const addReview = (kind, entry, detail) => { add(kind, entry, detail); entry.review = [...(entry.review || []), kind]; };
   const seen = new Map();
   for (const entry of [...sales, ...expenses, ...payments]) {
-    const key = JSON.stringify([entry.sheet, entry.date, entry.gross, entry.partner, entry.item, entry.site]);
+    // Width, spaces and case are ignored: the same slip typed twice is rarely typed the same way.
+    const key = JSON.stringify([entry.sheet, entry.date, entry.gross, ...[entry.partner, entry.item, entry.site].map(plainSiteName)]);
     if (entry.id && idCount.get(idKey(entry)) > 1) addReview("IDの重複", entry, "同じIDの行がほかにあります");
     if (!entry.id) add("IDなし", entry, "IDの重複を確かめられません");
     if (seen.has(key)) addReview("重複の可能性", entry, `${seen.get(key)}と日付・金額・内容が同じです`);

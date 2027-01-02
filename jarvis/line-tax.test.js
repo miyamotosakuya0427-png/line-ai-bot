@@ -30,12 +30,27 @@ test("settings are saved after confirmation, and the latest are used", async (t)
   assert.equal(app.settings().length, 0);
   assert.match((await app.say(ADMIN, "税務設定を登録")).text, /登録しました/);
   assert.equal(app.settings()[0][2], "05-15", "not turned into a date");
-  assert.match((await app.say(ADMIN, "税金の期限")).text, /05-16〜\d{4}-05-15[\s\S]*決算日:5月15日[\s\S]*決算日が月末ではない[\s\S]*他の報酬の分は、支払った翌月10日[\s\S]*税理士か税務署に確認/);
+  assert.match((await app.say(ADMIN, "税金の期限")).text, /05-16〜\d{4}-05-15[\s\S]*決算日:5月15日[\s\S]*決算日が月末ではない[\s\S]*給与・退職金と、税理士などの報酬だけです。原稿料など他の報酬の分は、支払った翌月10日[\s\S]*税理士か税務署に確認/);
   await app.set("税務設定 決算日2月末 簡易 毎月");
   assert.doesNotMatch((await app.say(ADMIN, "申告期限")).text, /月末ではない/);
   assert.match((await app.say(ADMIN, "申告期限")).text, /決算日:2月末日\n消費税:簡易課税\n源泉所得税:毎月/);
   assert.match((await app.say(ADMIN, "消費税の試算")).text, /対応していません/);
   assert.equal(app.settings().length, 2);
+});
+
+test("every deadline fits in one LINE message with its conditions", async (t) => {
+  const app = await start(t);
+  // Every deadline is shown, within the length of one LINE message.
+  for (const withholding of ["毎月", "年2回"]) {
+    await app.set(`税務設定 決算日5月15日 本則 ${withholding}`);
+    const { text } = await app.say(ADMIN, "税金の期限");
+    assert.match(text, /給与支払報告書の提出\(市区町村\)[\s\S]*法定調書の提出\(税務署\)[\s\S]*退職日から1か月以内/);
+    assert.match(text, /30万円以下の分は省略できるが、提出を求める市区町村もある/);
+    assert.equal(/支払った給与・退職金と、税理士などの報酬の分[\s\S]*他の報酬の分は、支払った翌月10日/.test(text), withholding === "年2回");
+    assert.match(text, /税額が0円でも、徴収高計算書/);
+    assert.match(text, /税理士か税務署に確認してください。$/);
+    assert.ok(text.length < 2500, String(text.length));
+  }
 });
 
 test("the estimate covers the fiscal year by day and gives a range", async (t) => {
