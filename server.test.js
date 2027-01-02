@@ -613,3 +613,73 @@ test("a late redelivery cannot confirm or replace a newer draft", async (t) => {
   await bot.waitForReplies(6);
   assert.deepEqual(saved.map(({ siteName }) => siteName), ["B邸"]);
 });
+
+test("words such as today mean the day the message was sent, even when it arrives after midnight", async (t) => {
+  const given = [];
+  const saved = [];
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: (question, body) => {
+      given.push(body.instructions);
+      return Response.json({ output_text: JSON.stringify(question.includes("A邸") ? { ...REPORT, workDate: "2029-12-31" }
+        : { item: "軽油", partner: null, siteName: null, category: null, amountYen: 5000, taxBasis: "included", taxRate: 10, date: null, paymentMethod: null, notes: null }) });
+    },
+    jarvis: (body) => { saved.push(body); return Response.json({ ok: true, saved: true }, { status: 201 }); }
+  });
+  const sent = Date.parse("2029-12-31T23:59:00+09:00");
+  t.mock.timers.enable({ apis: ["Date"], now: sent + 2 * 60 * 60 * 1000 });
+  const late = (text, offset) => textEvent("U-midnight", text, { timestamp: sent + offset, deliveryContext: { isRedelivery: true } });
+  await bot.send(late("今日の日報 A邸 8時〜17時 配管", 0));
+  await bot.waitForReplies(1);
+  assert.match(given[0], /今日は2029-12-31\(月曜日\)/);
+  // The draft is not treated as expired just because both messages were late.
+  await bot.send(late("日報を登録", 30_000));
+  await bot.waitForReplies(2);
+  assert.match(bot.replies[1].text, /登録しました/);
+  assert.equal(saved[0].workDate, "2029-12-31");
+  await bot.send(late("経費 軽油 5000円 税込", 40_000));
+  await bot.waitForReplies(3);
+  assert.match(given[1], /今日は2029-12-31です/);
+  assert.match(bot.replies[2].text, /日付:2029-12-31/);
+  // A message really sent after midnight belongs to the new day.
+  await bot.send(textEvent("U-midnight", "日報 今日 A邸 8時", { timestamp: sent + 60_000 }));
+  await bot.waitForReplies(4);
+  assert.match(given[2], /今日は2030-01-01/);
+});
+
+test("an older save that arrives out of order is ignored even when it is not marked as redelivered", async (t) => {
+  const saved = [];
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: () => Response.json({ output_text: JSON.stringify(REPORT) }),
+    jarvis: (body) => { saved.push(body); return Response.json({ ok: true, saved: true }, { status: 201 }); }
+  });
+  await bot.send(textEvent("U-order", "日報 A邸 8時", { timestamp: 5000 }));
+  await bot.waitForReplies(1);
+  await bot.send(textEvent("U-order", "日報を登録", { timestamp: 4000 }));
+  await bot.waitForReplies(2);
+  assert.match(bot.replies[1].text, /遅れて届いた/);
+  assert.equal(saved.length, 0);
+});
+
+test("a redelivered access command changes nothing, also after a restart", async (t) => {
+  const owner = "U" + "a".repeat(32);
+  const asked = [];
+  const bot = await startBot(t, {
+    env: { LINE_OWNER_USER_ID: owner, JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x" },
+    jarvis: (body) => { asked.push(body.name); return Response.json({ ok: true, stopped: true, code: "ABCDE-FGHJK" }); }
+  });
+  let count = 0;
+  const send = async (text, isRedelivery) => {
+    await bot.send(textEvent(owner, text, { timestamp: Date.now(), deliveryContext: { isRedelivery } }));
+    await bot.waitForReplies(++count);
+    return bot.replies.at(-1).text;
+  };
+  // No earlier message is known, as after a restart.
+  assert.match(await send("利用者を停止 山田", true), /処理しませんでした[\s\S]*利用者一覧/);
+  assert.match(await send("利用者を発行 山田", true), /処理しませんでした/);
+  assert.deepEqual(asked, []);
+  assert.match(await send("利用者を停止 山田", false), /停止しました/);
+  assert.match(await send("利用者を発行 山田", false), /利用登録 ABCDE-FGHJK/);
+  assert.deepEqual(asked, ["山田", "山田"]);
+});
