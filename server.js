@@ -26,8 +26,11 @@ const DEFAULT_USER_DAILY_LIMIT = 50;
 const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
 const latestEventTimes = new Map();
-// When each sender was last shown the contents that a button such as 日報を登録 saves.
-const shownTimes = new Map();
+// The latest preview for each sender and button such as 日報を登録: { shownAt }. Every
+// preview has its own object, so a late answer for an old one cannot change a newer one.
+const previews = new Map();
+// Results of a save that could not be sent, shown when the same button is pressed again.
+const lostAnswers = new Map();
 const CONFIRM = /(?:を登録|を確定)$/;
 const pendingWork = new Set();
 const usage = { day: "", total: 0, bySender: new Map() };
@@ -180,19 +183,30 @@ function setLimited(map, key, value) {
 
 const confirmKey = (userId, text) => userId + " " + text.normalize("NFKC");
 
-// Sends a form's answer. Contents that could not be shown must not be saved by
-// a button from an earlier preview, so a failed reply blocks that button.
-// After a press the contents stay the same, and trying again must stay possible.
-async function replyFromForm(event, message, { text, choices = [] }) {
-  const confirms = CONFIRM.test(message) ? [] : choices.map((choice) => choice.text || choice).filter((choice) => CONFIRM.test(choice));
-  const mark = (time) => confirms.forEach((choice) => setLimited(shownTimes, confirmKey(event.source.userId, choice), time));
-  mark(Date.now());
-  try {
-    await replyToLINE(event.replyToken, text, choices);
-  } catch (error) {
-    mark(Infinity);
-    throw error;
+// Sends a form's answer. New contents can be saved only once they have been shown:
+// until the reply succeeds, a button from an earlier preview is refused.
+async function replyFromForm(event, message, result, pressed) {
+  const { text, choices = [] } = result;
+  const userId = event.source.userId;
+  if (CONFIRM.test(message)) {
+    try {
+      await replyToLINE(event.replyToken, text, choices);
+    } catch (error) {
+      // Finished, but the sender does not know. Offering the same button means it is not finished.
+      if (!choices.includes(message) && previews.get(confirmKey(userId, message)) === pressed) setLimited(lostAnswers, confirmKey(userId, message), result);
+      throw error;
+    }
+    return;
   }
+  const keys = choices.map((choice) => choice.text || choice)
+    .filter((choice) => CONFIRM.test(choice)).map((choice) => confirmKey(userId, choice));
+  const preview = { shownAt: Infinity };
+  for (const key of keys) {
+    lostAnswers.delete(key);
+    setLimited(previews, key, preview);
+  }
+  await replyToLINE(event.replyToken, text, choices);
+  preview.shownAt = Date.now();
 }
 
 // LINE may deliver a message late and out of order. An old "save" must not
@@ -300,14 +314,19 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, "利用者の管理のメッセージが遅れて届いたため、処理しませんでした。「利用者一覧」で今の状態を確認し、必要ならもう一度送ってください。");
       return;
     }
-    if (form && sentAt < shownTimes.get(confirmKey(event.source.userId, message))) {
+    const pressed = form && previews.get(confirmKey(event.source.userId, message));
+    if (pressed && sentAt < pressed.shownAt) {
       await replyToLINE(event.replyToken, "確認の内容を表示する前に送られたため、まだ登録していません。\n最後に表示された内容を確かめて、もう一度送ってください。進まない場合は、内容から送り直してください。", [message]);
       return;
     }
     if (form) {
-      const result = await form.handleCommand(message, event.source.userId, sentAt);
+      const key = confirmKey(event.source.userId, message);
+      const lost = lostAnswers.get(key);
+      lostAnswers.delete(key);
+      const result = lost || await form.handleCommand(message, event.source.userId, sentAt);
       if (result) {
-        await replyFromForm(event, message, result);
+        await replyFromForm(event, message, result, pressed);
+        console.info("LINE event processed", { type: event.type, handled: "form" });
         return;
       }
     }
@@ -319,11 +338,14 @@ async function processEvent(event) {
     if (form) {
       const result = await form.createDraft(message, event.source.userId, requestOpenAI, sentAt);
       await replyFromForm(event, message, result);
+      console.info("LINE event processed", { type: event.type, handled: "draft" });
       return;
     }
     const answer = await getAIReply(message);
-    await replyToLINE(event.replyToken, answer);
-    console.info("LINE event processed", { type: event.type });
+    // A report written without 日報 in front ends up here, so offer the way to the forms.
+    const offers = isConfigured() && event.source?.type === "user" ? ["日報", "経費", "使い方"] : [];
+    await replyToLINE(event.replyToken, answer, offers);
+    console.info("LINE event processed", { type: event.type, handled: "chat" });
   } catch (error) {
     console.error("LINE event processing failed", {
       name: errorName(error)
