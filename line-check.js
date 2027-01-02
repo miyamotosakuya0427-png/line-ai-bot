@@ -2,7 +2,7 @@
 
 // Finds out where the connection from LINE to the spreadsheet stops. It also
 // answers when nothing is connected yet, because that is when it is needed.
-const { callJarvis, isConfigured, wakeUpText } = require("./jarvis-client");
+const { callJarvis, isConfigured, wakeUpText, runsInside } = require("./jarvis-client");
 
 const COMMAND = /^(接続|連携)の?(確認|チェック|テスト)[??]?$/;
 const AGAIN = ["接続確認"];
@@ -12,6 +12,9 @@ function handles(message, source) {
 }
 
 function describeFailure(status) {
+  if (runsInside()) {
+    return `スプレッドシートとの通信に失敗しました(番号${status})。1分後にもう一度試してください。続く場合は、LINE Botの環境変数(JARVIS_SHEETS_URL、JARVIS_SHEETS_TOKEN)、Apps Scriptのデプロイ、「13 LINE連携」シートの見出しを確認してください。`;
+  }
   // An older JARVIS refuses a path it does not know in the same way as a wrong token.
   if (status === 401 || status === 404) {
     return "JARVISには届きましたが、断られました。次のどちらかです。\n\n・JARVISが古い版のまま → 最新のmainに更新してください\n・LINE BotとJARVISの JARVIS_LINE_BOT_TOKEN の値が違う → 同じ値にして、両方を反映してください";
