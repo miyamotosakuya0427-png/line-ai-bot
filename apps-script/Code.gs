@@ -55,9 +55,15 @@ function doPost(e) {
     if (data.action === "submitExpenseRequest") return submitExpenseRequest(ss, data);
     if (data.action === "listExpenseRequests") return listExpenseRequests(ss, data);
     if (data.action === "reviewExpenseRequest") return reviewExpenseRequest(ss, data);
+    if (data.action === "checkLineAccess") return checkLineAccess(ss, data);
+    if (data.action === "redeemLineAccess") return redeemLineAccess(ss, data);
+    if (data.action === "listLineAccess") return listLineAccess(ss);
+    if (data.action === "issueLineAccess") return issueLineAccess(ss, data);
+    if (data.action === "stopLineAccess") return stopLineAccess(ss, data);
 
     const sheetName = String(data.sheetName || "");
-    const sheet = ss.getSheetByName(sheetName);
+    // 利用者の登録は、専用の操作だけで読み書きする。
+    const sheet = sheetName === ACCESS_SHEET ? null : ss.getSheetByName(sheetName);
     if (!sheet) return output({ ok: false, error: "Sheet not found" });
 
     if (data.action === "readRows") {
@@ -923,6 +929,111 @@ function isActiveAdmin(ss, lineUserId) {
   if ([line, role, status].some(v => v < 0)) return false;
   return values.slice(1).some(row => String(row[line]).trim() === lineUserId &&
     String(row[role]).trim() === "管理者" && String(row[status]).trim() === "有効");
+}
+
+const ACCESS_SHEET = "19 LINE利用者";
+const ACCESS_HEADERS = ["利用者名", "状態", "コード照合値", "有効期限", "LINEユーザーID", "発行日時", "登録日時", "停止日時"];
+
+/**
+ * LINE Botを使える人の一覧。代表者の確認はJARVISサーバーで済ませている。
+ * 状態は「発行済み」→「利用中」→「停止」。コードそのものは保存しない。
+ */
+function accessRows(ss) {
+  const sheet = ss.getSheetByName(ACCESS_SHEET);
+  if (!sheet) return { sheet: null, rows: [] };
+  if (!headersMatch(sheet, ACCESS_HEADERS)) throw new Error("LINE利用者シートの見出しが想定と異なります");
+  const rows = sheet.getDataRange().getDisplayValues().slice(1).map((cells, i) => ({
+    number: i + 2, cells: ACCESS_HEADERS.map((name, c) => String(cells[c] || "").trim())
+  }));
+  return { sheet: sheet, rows: rows };
+}
+
+function saveAccessRow(sheet, row) {
+  sheet.getRange(row.number, 1, 1, ACCESS_HEADERS.length).setValues([row.cells.map(asCell)]);
+}
+
+function withAccessLock(work) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const result = work();
+    SpreadsheetApp.flush();
+    return output(result);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+const plainAccessName = name => String(name || "").normalize("NFKC").replace(/\s/g, "").toLowerCase();
+const isActiveAccess = (rows, lineUserId) => rows.some(({ cells }) => cells[1] === "利用中" && cells[4] === lineUserId);
+
+function checkLineAccess(ss, data) {
+  const lineUserId = String(data.lineUserId || "");
+  if (!/^U[0-9a-f]{32}$/i.test(lineUserId)) return output({ ok: false, error: "Invalid LINE user ID" });
+  return output({ ok: true, allowed: isActiveAccess(accessRows(ss).rows, lineUserId) });
+}
+
+function redeemLineAccess(ss, data) {
+  const lineUserId = String(data.lineUserId || "");
+  const codeHash = String(data.codeHash || "");
+  if (!/^U[0-9a-f]{32}$/i.test(lineUserId) || !/^[0-9a-f]{64}$/.test(codeHash)) return output({ ok: false, error: "Invalid code" });
+  return withAccessLock(() => {
+    const { sheet, rows } = accessRows(ss);
+    // 返事が届かず送り直した場合も、登録済みとして返す。
+    if (isActiveAccess(rows, lineUserId)) return { ok: true, allowed: true };
+    const row = rows.find(({ cells }) => cells[1] === "発行済み" && cells[2] === codeHash);
+    if (!row || !(Date.parse(row.cells[3]) > Date.now())) return { ok: true, allowed: false };
+    row.cells[1] = "利用中";
+    row.cells[2] = "";
+    row.cells[4] = lineUserId;
+    row.cells[6] = new Date().toISOString();
+    saveAccessRow(sheet, row);
+    return { ok: true, allowed: true };
+  });
+}
+
+function listLineAccess(ss) {
+  return output({ ok: true, users: accessRows(ss).rows.filter(({ cells }) => cells[0] && cells[1] !== "停止").map(({ cells }) => ({
+    name: cells[0],
+    status: cells[1] === "発行済み" && !(Date.parse(cells[3]) > Date.now()) ? "期限切れ" : cells[1]
+  })) });
+}
+
+function issueLineAccess(ss, data) {
+  const name = String(data.name || "").trim();
+  if (!name || name.length > 30 || !/^[0-9a-f]{64}$/.test(String(data.codeHash || "")) || !(Date.parse(data.expiresAt) > Date.now())) {
+    return output({ ok: false, error: "Invalid issue request" });
+  }
+  return withAccessLock(() => {
+    let { sheet, rows } = accessRows(ss);
+    const same = rows.filter(({ cells }) => cells[1] !== "停止" && plainAccessName(cells[0]) === plainAccessName(name));
+    if (same.some(({ cells }) => cells[1] === "利用中")) return { ok: true, issued: false, reason: "active" };
+    if (!sheet) {
+      sheet = ss.insertSheet(ACCESS_SHEET);
+      sheet.getRange(1, 1, 1, ACCESS_HEADERS.length).setValues([ACCESS_HEADERS]);
+    }
+    const cells = [name, "発行済み", data.codeHash, data.expiresAt, "", new Date().toISOString(), "", ""];
+    // まだ使われていない同じ名前のコードは、新しいコードに置き換える。
+    if (same.length) saveAccessRow(sheet, { number: same[0].number, cells: cells });
+    else addRows(sheet, [cells.map(asCell)]);
+    return { ok: true, issued: true };
+  });
+}
+
+function stopLineAccess(ss, data) {
+  const name = plainAccessName(data.name);
+  if (!name) return output({ ok: false, error: "Invalid name" });
+  return withAccessLock(() => {
+    const { sheet, rows } = accessRows(ss);
+    const found = rows.filter(({ cells }) => cells[1] !== "停止" && plainAccessName(cells[0]) === name);
+    for (const row of found) {
+      row.cells[1] = "停止";
+      row.cells[2] = "";
+      row.cells[7] = new Date().toISOString();
+      saveAccessRow(sheet, row);
+    }
+    return { ok: true, stopped: found.length > 0 };
+  });
 }
 
 function output(data) {

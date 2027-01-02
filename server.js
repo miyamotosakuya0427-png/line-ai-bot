@@ -4,7 +4,9 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
 const { wakeJarvis, wakeIfIdle, isConfigured } = require("./jarvis-client");
+const access = require("./line-access");
 const chatForms = [
+  access,
   require("./line-check"), require("./line-guide"), require("./line-summary"), require("./line-attendance"),
   require("./line-site-profit"), require("./line-receivables"), require("./line-budget"), require("./line-tax"),
   require("./line-finance-list"),
@@ -16,6 +18,8 @@ const MAX_BODY_BYTES = 1024 * 1024;
 // LINE reply tokens last about one minute, so leave room for the reply itself.
 const OPENAI_TIMEOUT_MS = 45_000;
 const LINE_TIMEOUT_MS = 10_000;
+// Who may use the bot is not changed by a message that took longer than this to arrive.
+const ACCESS_MAX_AGE_MS = 60_000;
 const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_DEDUPE_ENTRIES = 10_000;
 const DEFAULT_USER_DAILY_LIMIT = 50;
@@ -222,10 +226,12 @@ function allowedUserIds() {
     .split(",").map((id) => id.trim()).filter(Boolean));
 }
 
-// With no allowlist configured every sender may use the bot (existing behavior).
-function isAllowedSender(source) {
+// With an owner set, only the owner and people registered with the owner's code may use the
+// bot, and the allowlist is not used. Otherwise, with no allowlist, every sender may.
+async function checkSender(source) {
+  if (access.isOwnerMode()) return access.checkSender(source);
   const allowed = allowedUserIds();
-  return allowed.size === 0 || allowed.has(source?.userId);
+  return allowed.size === 0 || allowed.has(source?.userId) ? "allowed" : "denied";
 }
 
 function dailyLimit(name, fallback) {
@@ -256,7 +262,7 @@ function unregisteredMessage(source) {
   const text = "このアカウントは未登録のため利用できません。";
   // Do not post a member's ID into a group or room.
   return source?.type === "user" && source.userId
-    ? text + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
+    ? text + (access.isOwnerMode() ? "\n代表者から受け取ったコードを「利用登録 コード」の形で送ってください。" : "") + "\n管理者に次のIDを伝えてください。\nユーザーID: " + source.userId
     : text;
 }
 
@@ -274,7 +280,19 @@ async function processEvent(event) {
   try {
     const message = String(event.message.text || "").trim();
     if (!message) return;
-    if (!isAllowedSender(event.source)) {
+    // Compared on arrival, before the sender is checked, so that the order is kept.
+    const outdated = isOutdated(event);
+    const reserved = await access.answerReserved(message, event.source);
+    if (reserved) {
+      await replyToLINE(event.replyToken, reserved.text);
+      return;
+    }
+    const sender = await checkSender(event.source);
+    if (sender === "unknown") {
+      await replyToLINE(event.replyToken, "利用者の確認ができませんでした。1分ほど待ってから、もう一度送ってください。");
+      return;
+    }
+    if (sender !== "allowed") {
       console.info("Unregistered LINE sender rejected");
       await replyToLINE(event.replyToken, unregisteredMessage(event.source));
       return;
@@ -284,10 +302,16 @@ async function processEvent(event) {
     const sentAt = Number.isFinite(event.timestamp) ? event.timestamp : Date.now();
     // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
     const form = chatForms.find((item) => item.handles(message, event.source));
-    const outdated = isOutdated(event);
     if (form && outdated) {
       console.info("Outdated LINE message ignored");
       await replyToLINE(event.replyToken, "前に送られたメッセージが遅れて届いたため、処理しませんでした。必要な場合は、もう一度送ってください。");
+      return;
+    }
+    if (form === access && (event.deliveryContext?.isRedelivery === true || Date.now() - sentAt > ACCESS_MAX_AGE_MS)) {
+      // After a restart nothing here shows what was carried out since, and an old "stop"
+      // could stop someone who registered again.
+      console.info("Late access command ignored");
+      await replyToLINE(event.replyToken, "利用者の管理のメッセージが遅れて届いたため、処理しませんでした。「利用者一覧」で今の状態を確認し、必要ならもう一度送ってください。");
       return;
     }
     const pressed = form && previews.get(confirmKey(event.source.userId, message));
@@ -415,8 +439,8 @@ if (require.main === module) {
   for (const name of ["OPENAI_API_KEY", "LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"]) {
     if (!process.env[name]) console.error(name + " is not set");
   }
-  if (allowedUserIds().size === 0) {
-    console.warn("LINE_ALLOWED_USER_IDS is not set: anyone who can message this account can use the AI");
+  if (!access.isOwnerMode() && allowedUserIds().size === 0) {
+    console.warn("Neither LINE_OWNER_USER_ID nor LINE_ALLOWED_USER_IDS is set: anyone who can message this account can use the AI");
   }
   const server = createServer();
   server.requestTimeout = 30_000;

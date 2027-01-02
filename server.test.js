@@ -456,6 +456,57 @@ test("a message wakes an idle JARVIS once, before it is needed, but not for refu
   assert.equal(bot.wakes(), 2);
 });
 
+test("with an owner set, only the owner and registered people reach the AI", async (t) => {
+  const [owner, member, stranger, offline] = ["a", "b", "c", "d"].map((letter) => "U" + letter.repeat(32));
+  const env = {
+    LINE_OWNER_USER_ID: owner, LINE_ALLOWED_USER_IDS: stranger,
+    JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x"
+  };
+  t.mock.method(console, "error", () => {});
+  const registered = new Set([member]);
+  const bot = await startBot(t, { env, jarvis: (body) => {
+    if (body.lineUserId === offline) return new Response("", { status: 503 });
+    if (body.code === "ABCDE-FGHJK") registered.add(body.lineUserId);
+    return Response.json({ ok: true, allowed: body.code ? body.code === "ABCDE-FGHJK" : registered.has(body.lineUserId) });
+  } });
+  let count = 0;
+  const send = async (user, text, extra) => {
+    await bot.send(textEvent(user, text, extra));
+    await bot.waitForReplies(++count);
+    return bot.replies.at(-1).text;
+  };
+  assert.equal(await send(owner, "hello"), "answer:hello");
+  assert.equal(await send(member, "hi"), "answer:hi");
+  assert.match(await send(stranger, "secret"), /未登録[\s\S]*利用登録/);
+  assert.match(await send(offline, "secret"), /確認ができませんでした/);
+  const group = { source: { type: "group", groupId: "G1", userId: stranger } };
+  const refused = await send(stranger, "hello all", group);
+  assert.match(refused, /未登録/);
+  assert.doesNotMatch(refused, /Uccc/);
+  // Codes and names never reach the AI, also from people who may use it.
+  const forwarded = "「山田」さんのコードを発行しました。\n\n利用登録 ABCDE-FGHJK";
+  for (const user of [owner, member, stranger]) {
+    for (const text of ["利用登録 ABCDE-FGHJK", "利用登録のコードは ABCDE です", forwarded, "利用者を発行 山田", "利用者を停止　山田"]) {
+      assert.match(await send(user, text, { source: { ...group.source, userId: user } }), /1対1のトーク/, text);
+    }
+  }
+  for (const text of ["ABCDE-FGHJK", "このコードは ABCDE-FGHJK です", "ＡＢＣＤＥ－ＦＧＨＪＫ"]) {
+    assert.match(await send(member, text), /この文では/, text);
+    assert.match(await send(member, text, { source: { ...group.source, userId: member } }), /1対1のトーク/, text);
+  }
+  assert.equal(await send(owner, "電話は22222-33333、after-sales"), "answer:電話は22222-33333、after-sales");
+  assert.match(await send(owner, forwarded), /この文では/);
+  assert.match(await send(owner, "利用登録 ABCDE-FGHJK"), /代表者は登録しなくても/);
+  assert.match(await send(owner, "利用者を発行してください 山田"), /次のどれか/);
+  assert.match(await send(member, "利用登録のコードは ABCDE です"), /コードだけを付けて/);
+  assert.match(await send(stranger, "利用登録 ZZZZZ-ZZZZZ"), /使えません/);
+  assert.match(await send(stranger, "利用登録 ABCDE-FGHJK"), /登録しました/);
+  assert.equal(await send(stranger, "now"), "answer:now");
+  assert.match(await send(owner, "使い方"), /利用者を発行/);
+  assert.doesNotMatch(await send(member, "使い方"), /利用者を発行/);
+  assert.deepEqual(bot.asked, ["hello", "hi", "電話は22222-33333、after-sales", "now"]);
+});
+
 test("an answer of 429 does not count as JARVIS being awake, and the bot says how to start it", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 48 * 3600_000 });
   const env = { JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x" };
@@ -477,6 +528,28 @@ test("an answer of 429 does not count as JARVIS being awake, and the bot says ho
   const entry = notConfirmed("売上の登録", 429, ["登録"]);
   assert.match(entry.text, /^売上の登録を確認できませんでした。[\s\S]*\/health[\s\S]*もう一度登録を押して/);
   assert.deepEqual(entry.choices, ["登録"]);
+});
+
+test("a registered person's message wakes JARVIS when it cannot say who may use the bot", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 96 * 3600_000 });
+  t.mock.method(console, "error", () => {});
+  const member = "U" + "e".repeat(32);
+  const env = { LINE_OWNER_USER_ID: "U" + "a".repeat(32), JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x" };
+  let awake = false;
+  const bot = await startBot(t, {
+    env, health: () => new Response("", { status: 200 }),
+    jarvis: () => awake ? Response.json({ ok: true, allowed: true }) : new Response("", { status: 429 })
+  });
+  let count = 0;
+  const send = async (text) => { await bot.send(textEvent(member, text)); await bot.waitForReplies(++count); return bot.replies.at(-1).text; };
+  assert.match(await send("one"), /確認ができませんでした/);
+  assert.equal(bot.wakes(), 1);
+  t.mock.timers.setTime(Date.now() + 61_000);
+  assert.match(await send("two"), /確認ができませんでした/);
+  assert.equal(bot.wakes(), 2);
+  awake = true;
+  assert.equal(await send("three"), "answer:three");
+  assert.deepEqual(bot.asked, ["three"]);
 });
 
 test("a daily report that starts with its date is drafted instead of being answered as a question", async (t) => {
@@ -635,6 +708,29 @@ test("an older save that arrives out of order is ignored even when it is not mar
   await bot.waitForReplies(2);
   assert.match(bot.replies[1].text, /遅れて届いた/);
   assert.equal(saved.length, 0);
+});
+
+test("a redelivered access command changes nothing, also after a restart", async (t) => {
+  const owner = "U" + "a".repeat(32);
+  const asked = [];
+  const bot = await startBot(t, {
+    env: { LINE_OWNER_USER_ID: owner, JARVIS_BASE_URL: "https://jarvis.test", JARVIS_LINE_BOT_TOKEN: "x" },
+    jarvis: (body) => { asked.push(body.name); return Response.json({ ok: true, stopped: true, code: "ABCDE-FGHJK" }); }
+  });
+  let count = 0;
+  const send = async (text, isRedelivery, age = 0) => {
+    await bot.send(textEvent(owner, text, { timestamp: Date.now() - age, deliveryContext: { isRedelivery } }));
+    await bot.waitForReplies(++count);
+    return bot.replies.at(-1).text;
+  };
+  // No earlier message is known, as after a restart.
+  assert.match(await send("利用者を停止 山田", true), /処理しませんでした[\s\S]*利用者一覧/);
+  assert.match(await send("利用者を発行 山田", false, 120_000), /処理しませんでした/); // late, without the mark
+  assert.match(await send("利用者を発行 山田", true, 90_000), /処理しませんでした/);
+  assert.deepEqual(asked, []);
+  assert.match(await send("利用者を停止 山田", false), /停止しました/);
+  assert.match(await send("利用者を発行 山田", false), /利用登録 ABCDE-FGHJK/);
+  assert.deepEqual(asked, ["山田", "山田"]);
 });
 
 test("a save whose answer was lost can be retried with the same report ID", async (t) => {
