@@ -1,6 +1,7 @@
 "use strict";
 const { initGlitchTip } = require("./core/glitchtip");
-const monitoring = initGlitchTip();
+// Only the separate server reports errors. The LINE bot loads this file too, without those packages.
+const monitoring = require.main===module ? initGlitchTip() : {enabled:false,captureException(){}};
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { createJobStore } = require("./core/job-store");
@@ -577,7 +578,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         if (!isAuthorized(req,lineBotToken)) return json(res,lineBotToken?401:503,{ok:false,error:lineBotToken?"Unauthorized":"LINE Bot integration is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const input=await readJson(req);
-        return json(res,200,await handleAccess({action:url.pathname.split("/").pop(),input,callSheets,ownerUserId:lineOwnerUserId,secret:lineBotToken,now}));
+        // The bot token may be new at every start, and a code has to work after a restart.
+        return json(res,200,await handleAccess({action:url.pathname.split("/").pop(),input,callSheets,ownerUserId:lineOwnerUserId,secret:sheetsToken,now}));
       }
       // LINE Botからの経費・売上: 管理者は直接保存・承認、ほかの従業員は経費の申請だけができる。
       if (req.method==="POST" && ["/v1/line-bot/check","/v1/line-bot/finance","/v1/line-bot/finance/list","/v1/line-bot/expense-requests","/v1/line-bot/expense-requests/review","/v1/line-bot/monthly-summary","/v1/line-bot/attendance","/v1/line-bot/missing-reports","/v1/line-bot/site-profit","/v1/line-bot/invoices","/v1/line-bot/invoices/unpaid","/v1/line-bot/payments","/v1/line-bot/budgets","/v1/line-bot/budgets/list","/v1/line-bot/tax/settings","/v1/line-bot/tax/deadlines","/v1/line-bot/tax/consumption"].includes(url.pathname)) {

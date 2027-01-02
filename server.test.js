@@ -81,7 +81,7 @@ async function startBot(t, { env = {}, openai, jarvis, health = () => Response.j
     if (url.startsWith("https://api.openai.com/")) {
       const question = typeof body.input === "string" ? body.input : body.input[0].content[0].text;
       asked.push(question);
-      if (openai) return openai(question);
+      if (openai) return openai(question, body);
       return Response.json({ output_text: "answer:" + question });
     }
     assert.equal(url, "https://api.line.me/v2/bot/message/reply");
@@ -550,4 +550,66 @@ test("a registered person's message wakes JARVIS when it cannot say who may use 
   awake = true;
   assert.equal(await send("three"), "answer:three");
   assert.deepEqual(bot.asked, ["three"]);
+});
+
+test("a daily report that starts with its date is drafted instead of being answered as a question", async (t) => {
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: (question, body) => Response.json({ output_text: body.text ? JSON.stringify(REPORT) : "chat" })
+  });
+  const texts = ["今日の日報 A邸 8時〜17時 配管", "12月31日の日報\nA邸 8時〜17時 配管", "本日の日報"];
+  for (const [index, text] of texts.entries()) {
+    await bot.send(textEvent("U-dated", text));
+    await bot.waitForReplies(index + 1);
+  }
+  assert.deepEqual(bot.replies[0].choices, ["日報を登録", "日報をやめる"]);
+  assert.deepEqual(bot.replies[1].choices, ["日報を登録", "日報をやめる"]);
+  assert.match(bot.replies[2].text, /例\)/);
+  assert.deepEqual(bot.asked, texts.slice(0, 2), "the date in front reaches the AI");
+  await bot.send(textEvent("U-dated", "昨日の日報はどこで見られる?"));
+  await bot.waitForReplies(4);
+  assert.equal(bot.replies[3].text, "chat");
+});
+
+test("the chat AI is told that it cannot save anything", async (t) => {
+  const given = [];
+  const openai = (question, body) => { given.push(body.instructions); return Response.json({ output_text: "ok" }); };
+  const bot = await startBot(t, { env: REPORT_ENV, openai });
+  await bot.send(textEvent("U-chat", "A邸の作業を記録して"));
+  await bot.waitForReplies(1);
+  assert.match(given[0], /登録・保存・訂正・取消はできません/);
+  assert.match(given[0], /「日報」「経費」「売上」/);
+  process.env.JARVIS_BASE_URL = "";
+  await bot.send(textEvent("U-chat", "B邸の作業を記録して"));
+  await bot.waitForReplies(2);
+  assert.match(given[1], /登録・保存・訂正・取消はできません/);
+  assert.doesNotMatch(given[1], /「日報」/, "commands that are switched off are not suggested");
+});
+
+test("a late redelivery cannot confirm or replace a newer draft", async (t) => {
+  const saved = [];
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: (question, body) => Response.json({ output_text: body.text ? JSON.stringify({ ...REPORT, siteName: question.split(" ")[0] }) : "chat" }),
+    jarvis: (body) => { saved.push(body); return Response.json({ ok: true, saved: true }, { status: 201 }); }
+  });
+  const at = (text, timestamp, isRedelivery = false) => textEvent("U-late", text, { timestamp, deliveryContext: { isRedelivery } });
+  // Nothing newer has arrived yet, so the first message after waking up is used.
+  await bot.send(at("日報 A邸 8時", 1000, true));
+  await bot.waitForReplies(1);
+  assert.match(bot.replies[0].text, /A邸/);
+  await bot.send(at("日報 B邸 8時", 5000));
+  await bot.waitForReplies(2);
+  await bot.send(at("日報を登録", 2000, true));
+  await bot.waitForReplies(3);
+  await bot.send(at("日報 C邸 8時", 3000, true));
+  await bot.waitForReplies(4);
+  assert.equal(saved.length, 0);
+  for (const { text } of bot.replies.slice(2)) assert.match(text, /遅れて届いた/);
+  await bot.send(at("質問", 4000, true));
+  await bot.waitForReplies(5);
+  assert.equal(bot.replies[4].text, "chat", "a late question is still answered");
+  await bot.send(at("日報を登録", 6000));
+  await bot.waitForReplies(6);
+  assert.deepEqual(saved.map(({ siteName }) => siteName), ["B邸"]);
 });

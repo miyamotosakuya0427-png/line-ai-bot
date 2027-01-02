@@ -3,7 +3,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { errorName, openAIErrorCode } = require("./safe-log");
-const { wakeJarvis, wakeIfIdle } = require("./jarvis-client");
+const { wakeJarvis, wakeIfIdle, isConfigured } = require("./jarvis-client");
 const access = require("./line-access");
 const chatForms = [
   access,
@@ -23,6 +23,7 @@ const MAX_DEDUPE_ENTRIES = 10_000;
 const DEFAULT_USER_DAILY_LIMIT = 50;
 const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
+const latestEventTimes = new Map();
 const pendingWork = new Set();
 const usage = { day: "", total: 0, bySender: new Map() };
 
@@ -97,8 +98,19 @@ async function requestOpenAI(body) {
   return answer;
 }
 
+// Without this, the chat AI may answer "saved" to a report that reached it as a question.
+function chatInstructions() {
+  const limits = "このトークで質問に答えるAIです。あなた自身は、日報や経費などの登録・保存・訂正・取消はできません。" +
+    "「登録しました」「記録しました」のように、行っていないことを行ったと答えないでください。";
+  return isConfigured()
+    ? limits + "登録を頼まれたら、まだ登録されていないことを伝え、Botとの1対1のトークで、最初の文字を「日報」「経費」「売上」のどれかにして送り直すよう案内してください。" +
+      "ほかにできることは「使い方」と送ると表示されます。"
+    : limits;
+}
+
 function getAIReply(message) {
   return requestOpenAI({
+    instructions: chatInstructions(),
     input: [{ role: "user", content: [{ type: "input_text", text: message }] }]
   });
 }
@@ -153,6 +165,20 @@ function claimEvent(eventId, now = Date.now()) {
   }
   recentEvents.set(eventId, now + DEDUPE_TTL_MS);
   return true;
+}
+
+// LINE may redeliver a message late and out of order. An old "save" must not
+// confirm a draft made after it, and an old entry must not replace a newer one.
+function isOutdated(event) {
+  const userId = event.source?.userId;
+  const sentAt = event.timestamp;
+  if (!userId || !Number.isFinite(sentAt)) return false;
+  const latest = latestEventTimes.get(userId);
+  if (latest !== undefined && sentAt < latest) return event.deliveryContext?.isRedelivery === true;
+  latestEventTimes.delete(userId);
+  if (latestEventTimes.size >= MAX_DEDUPE_ENTRIES) latestEventTimes.delete(latestEventTimes.keys().next().value);
+  latestEventTimes.set(userId, sentAt);
+  return false;
 }
 
 function allowedUserIds() {
@@ -232,6 +258,12 @@ async function processEvent(event) {
     wakeIfIdle();
     // Steps that need no AI (help, confirm, cancel) do not use the daily quota.
     const form = chatForms.find((item) => item.handles(message, event.source));
+    const outdated = isOutdated(event);
+    if (form && outdated) {
+      console.info("Outdated LINE redelivery ignored");
+      await replyToLINE(event.replyToken, "前に送られたメッセージが遅れて届いたため、処理しませんでした。必要な場合は、もう一度送ってください。");
+      return;
+    }
     if (form) {
       const result = await form.handleCommand(message, event.source.userId);
       if (result) {

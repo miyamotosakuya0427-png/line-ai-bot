@@ -14,10 +14,11 @@
 |---|---|---|
 | `LINE_CHANNEL_SECRET` / `LINE_CHANNEL_ACCESS_TOKEN` | はい | LINE Messaging API |
 | `OPENAI_API_KEY` | はい | OpenAI |
-| `LINE_OWNER_USER_ID` | | 代表者のLINEユーザーID。設定すると、代表者と、代表者がコードを発行した人だけが使える。JARVISにも同じ値を設定する |
+| `LINE_OWNER_USER_ID` | | 代表者のLINEユーザーID。設定すると、代表者と、代表者がコードを発行した人だけが使える。JARVISを別のサーバーで使う場合は、JARVISにも同じ値を設定する |
 | `LINE_ALLOWED_USER_IDS` | | 使える人のLINEユーザーID(カンマ区切り)。`LINE_OWNER_USER_ID`があれば使わない。両方とも未設定なら誰でも使える |
 | `LINE_DAILY_LIMIT` / `LINE_DAILY_TOTAL_LIMIT` | | 1日のAI利用回数。1人50回 / 全体500回 |
-| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 両方設定すると、LINEで日報・経費・売上を登録できる |
+| `JARVIS_SHEETS_URL` / `JARVIS_SHEETS_TOKEN` | | おすすめ。JARVISと同じ値を両方設定すると、LINEで日報・経費・売上を登録できる。JARVISの処理をLINE Botの中で動かすので、JARVISが眠っていても使える |
+| `JARVIS_BASE_URL` / `JARVIS_LINE_BOT_TOKEN` | | 上の2つがないときの接続先。別のサーバーで動くJARVISを使う |
 
 ## LINE Botを使える人を限定する
 
@@ -31,9 +32,11 @@
 
 登録は「19 LINE利用者」シートに残ります(最初の発行時に自動で作成)。コードそのものは保存しません。Botを使えるかどうかだけを決めるもので、日報や売上の権限は、これまでどおり「13 LINE連携」で決まります。停止しても、JARVISの`/line-link`画面からの日報入力は止まりません。そちらも止めるときは、「13 LINE連携」の「状態」を「有効」以外に変えます。JARVISかシートに接続できない間は、確認できない人の利用を断ります。代表者は使えます。
 
-使い始める順番: 最新の`Code.gs`をApps Scriptに反映する → JARVISを更新し、`LINE_OWNER_USER_ID`を設定する → 最後にLINE Botに設定する。
+使い始める順番: 最新の`Code.gs`をApps Scriptに反映する → LINE Botを更新する → LINE Botに`LINE_OWNER_USER_ID`を設定する。JARVISを別のサーバーで使う場合は、LINE Botに設定する前に、JARVISも更新して同じ値を設定する。
 
 ## LINEでの日報の登録・訂正・取消
+
+LINE Botに `JARVIS_SHEETS_URL` と `JARVIS_SHEETS_TOKEN` を設定した場合、1と2は不要です。
 
 1. 32文字以上のランダムな英数字を作り、LINE BotとJARVISの両方に `JARVIS_LINE_BOT_TOKEN` として設定する。
 2. LINE Botに、JARVISのURLを `JARVIS_BASE_URL` として設定する。
@@ -70,7 +73,7 @@ LINEログインとMessaging APIのチャネルは、同じプロバイダーに
 管理者だけが使えます。使う前に、Apps Scriptを最新の`Code.gs`に更新してください。
 
 - 「税務設定 決算日3月末 本則課税 源泉年2回」: 確認して登録すると「18 税務設定」に保存します。変更も追記し、いちばん下の行を使います。
-- 「税金の期限」: 法人税、消費税、源泉所得税、法定調書のこれから1年の期限を表示します。中間申告、地方税、祝日による繰り延べ、申告期限の延長は入っていません。
+- 「税金の期限」: 法人税、消費税、源泉所得税、給与支払報告書、法定調書のこれから1年の期限を表示します。中間申告、地方税、祝日による繰り延べ、申告期限の延長は入っていません。
 - 「消費税の試算」「前期の消費税の試算」: 本則課税の場合の目安を、経費のインボイスが全部ある場合と1件もない場合の幅で表示します。
 - 同じIDが2回以上ある行と、税抜と消費税の合計が税込と違う行は「保留」にし、合計と仕訳データに入れません。外した件数と金額は別に表示します。シートを直すと計算に入ります。
 - 消費税が空欄の行や、税率が分からない行(8%と10%が混ざった領収書など)は、合計に入れたまま「要確認の分」として分けて表示します。

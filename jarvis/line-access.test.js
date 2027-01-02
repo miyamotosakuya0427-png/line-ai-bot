@@ -179,3 +179,31 @@ test("a code is never only digits, and a sentence that quotes a code registers n
   assert.equal(await app.check(STAFF), "denied");
   assert.match(await app.redeem(OTHER, code), /登録しました/);
 });
+
+// The bot runs JARVIS inside itself and gives it a new token at every start.
+test("a code issued before the bot restarts still works afterwards", async (t) => {
+  process.env.LINE_OWNER_USER_ID = OWNER;
+  const settings = { JARVIS_SHEETS_URL: "https://script.google.com/macros/s/test-id/exec", JARVIS_SHEETS_TOKEN: "s".repeat(64) };
+  const app = await startFlow(t, access);
+  Object.assign(process.env, settings);
+  t.after(() => { for (const name of ["LINE_OWNER_USER_ID", ...Object.keys(settings)]) delete process.env[name]; });
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (new URL(url).hostname === "127.0.0.1") return realFetch(url, options);
+    const { token, ...fields } = JSON.parse(options.body);
+    assert.equal(token, settings.JARVIS_SHEETS_TOKEN);
+    return Response.json(app.callScript(fields));
+  });
+  // Loads the bot's modules again, as a restart does.
+  const restart = () => {
+    for (const name of ["../line-access", "../jarvis-client"]) delete require.cache[require.resolve(name)];
+    return require("../line-access");
+  };
+  const staff = direct("U" + "9".repeat(32));
+  const { text } = await restart().handleCommand("利用者を発行 再起動", OWNER);
+  const command = /利用登録 [A-Z2-9-]{11}$/.exec(text)[0];
+  const restarted = restart();
+  assert.equal(await restarted.checkSender(staff), "denied");
+  assert.match((await restarted.answerReserved(command, staff)).text, /登録しました/);
+  assert.equal(await restart().checkSender(staff), "allowed");
+});
