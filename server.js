@@ -25,6 +25,9 @@ const latestEventTimes = new Map();
 // The latest preview for each sender and button such as 日報を登録: { shownAt }. Every
 // preview has its own object, so a late answer for an old one cannot change a newer one.
 const previews = new Map();
+// The preview now being sent to each sender. The next one waits for it, so that the
+// contents at the bottom of the chat are always the ones that the button saves.
+const sendingPreviews = new Map();
 // Results of a save that could not be sent, shown when the same button is pressed again.
 const lostAnswers = new Map();
 const CONFIRM = /(?:を登録|を確定)$/;
@@ -201,7 +204,17 @@ async function replyFromForm(event, message, result, pressed) {
     lostAnswers.delete(key);
     setLimited(previews, key, preview);
   }
-  await replyToLINE(event.replyToken, text, choices);
+  const earlier = keys.length ? sendingPreviews.get(userId) : null;
+  const sending = (async () => {
+    await earlier?.catch(() => {});
+    await replyToLINE(event.replyToken, text, choices);
+  })();
+  if (keys.length) sendingPreviews.set(userId, sending);
+  try {
+    await sending;
+  } finally {
+    if (sendingPreviews.get(userId) === sending) sendingPreviews.delete(userId);
+  }
   preview.shownAt = Date.now();
 }
 
