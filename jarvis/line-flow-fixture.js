@@ -7,6 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { createServer } = require("./server");
 
+const OWNER_TOKEN = "o".repeat(40);
 const TOKEN = "line-bot-token-".padEnd(40, "x");
 const id = (letter) => "U" + letter.repeat(32);
 const [ADMIN, STAFF, OTHER, UNLINKED] = ["a", "b", "c", "d"].map(id);
@@ -100,7 +101,7 @@ async function startFlow(t, bot, extraSheets = {}) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../apps-script/Code.gs"), "utf8"), script);
   let failNext = false;
   const server = createServer({
-    token: "t".repeat(40), lineBotToken: TOKEN,
+    token: "t".repeat(40), ownerToken: OWNER_TOKEN, lineBotToken: TOKEN,
     sheetsUrl: "https://script.google.com/macros/s/test-id/exec", sheetsToken: "s".repeat(64),
     fetchImpl: async (url, options) => {
       const { content } = script.doPost({ postData: { contents: options.body } });
@@ -134,4 +135,4 @@ async function startFlow(t, bot, extraSheets = {}) {
   return { sheets, say, callScript, runScript, loseNextResponse: () => { failNext = true; } };
 }
 
-module.exports = { startFlow, ADMIN, STAFF, OTHER, UNLINKED };
+module.exports = { startFlow, OWNER_TOKEN, ADMIN, STAFF, OTHER, UNLINKED };

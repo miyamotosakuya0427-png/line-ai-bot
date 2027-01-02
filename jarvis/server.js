@@ -28,7 +28,7 @@ const { DEPARTMENTS, APPROVAL } = require("./core/department-agents");
 const { SUBSIDY_SOURCES, PRIORITY_TOPICS, REPORT_FIELDS } = require("./core/subsidy-monitor");
 const { getVideoWorkflow } = require("./core/video-workflow");
 const { createDepartmentHandlers } = require("./core/department-agent-handlers");
-const { createDepartmentContextLoader } = require("./core/department-context-loader");
+const { createDepartmentContextLoader, SUPPORTED_CONTEXT_DEPARTMENTS } = require("./core/department-context-loader");
 const { startDailyContentPlanner } = require("./core/video-scheduler");
 const { startDailySubsidyMonitor } = require("./core/subsidy-scheduler");
 const { createVideoBatchStore } = require("./core/video-batch-store");
@@ -53,6 +53,22 @@ const APPROVAL_STORE_PATH = process.env.JARVIS_APPROVAL_STORE_PATH || (JOB_STORE
 function json(res, status, payload, extraHeaders = {}) {
   res.writeHead(status, {"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...extraHeaders});
   res.end(JSON.stringify(payload));
+}
+// Answers of these jobs are made from employee, daily report or financial data.
+const holdsCompanyData=job=>job.type==="assistant.company_question"||Boolean(job.payload?.companyContext)||
+  (job.type.startsWith("department.")&&SUPPORTED_CONTEXT_DEPARTMENTS.has(job.type.slice("department.".length)));
+// Another kind of job could have been given the key of a video plan.
+async function findPlanJob(jobStore,videoId) {
+  const job=await jobStore.getByIdempotencyKey("video-batch-plan-"+videoId);
+  return job&&job.type==="department.content"?job:null;
+}
+// The store returns an earlier job that used the same key, whoever made it and whatever it was for.
+async function createJob(jobStore,input,isOwner) {
+  const result=await jobStore.create(input);
+  if (!result.created && (result.job.type!==input.type || (!isOwner && holdsCompanyData(result.job)))) {
+    throw Object.assign(new Error("The idempotency key is already used by another request"),{statusCode:409});
+  }
+  return result;
 }
 function isAuthorized(req, token = TOKEN) {
   if (!token || Buffer.byteLength(token,"utf8") < 32) return false;
@@ -648,7 +664,17 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         (req.method==="GET" && url.pathname==="/v1/content/approvals") ||
         (req.method==="POST" && url.pathname.startsWith("/v1/content/videos/") && (url.pathname.endsWith("/review") || url.pathname.endsWith("/action-approval")));
       const ownerSheetRoute=url.pathname==="/v1/sheets/read" || url.pathname==="/v1/sheets/append";
-      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !ownerSheetRoute && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      const isOwner=isAuthorized(req,ownerToken);
+      const departmentRoute=/^\/v1\/departments\/([a-z]+)\/tasks$/.exec(url.pathname);
+      // Company data needs the owner token, wherever it is read or asked about.
+      const ownerDataRoute=ownerSheetRoute || url.pathname.startsWith("/v1/company/") || Boolean(departmentRoute&&SUPPORTED_CONTEXT_DEPARTMENTS.has(departmentRoute[1]));
+      if (ownerDataRoute && !isOwner) {
+        if (isAuthorized(req,token)) return json(res,403,{ok:false,error:"Owner authentication required"});
+        return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+      }
+      const commandRoute=["/v1/command-center","/v1/command-center/dispatch","/v1/command-center/plan"].includes(url.pathname);
+      const jobRoute=url.pathname.startsWith("/v1/jobs") || Boolean(departmentRoute) || commandRoute;
+      if (!ownerApprovalRoute && !ownerContentApprovalRoute && !ownerDataRoute && !(jobRoute&&isOwner) && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
       if (req.method==="POST" && url.pathname==="/v1/company/ask") {
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
@@ -674,12 +700,11 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         } else {
           companyContext.financialDataStatus="売上・経費シートが見つからないため、財務数値は回答対象外です。";
         }
-        const created=await jobStore.create({type:"assistant.company_question",payload:{request:d.request.trim(),companyContext},idempotencyKey:d.idempotencyKey||""});
+        const created=await createJob(jobStore,{type:"assistant.company_question",payload:{request:d.request.trim(),companyContext},idempotencyKey:d.idempotencyKey||""},isOwner);
         return json(res,created.created?201:200,{ok:true,created:created.created,job:created.job});
       }
       if (url.pathname==="/v1/company/overview" || url.pathname==="/v1/company/daily-reports" || url.pathname==="/v1/company/employees" || url.pathname==="/v1/company/analytics" || url.pathname==="/v1/company/financials") {
         if (req.method!=="GET") return json(res,405,{ok:false,error:"Method Not Allowed"},{Allow:"GET"});
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         try {
           const listed=await callSheets("listSheets");
           if (!Array.isArray(listed.sheets)) return json(res,502,{ok:false,error:"Invalid sheet list"});
@@ -722,9 +747,9 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           return json(res,503,{ok:false,error:"Company data is temporarily unavailable"});
         }
       }
-      const departmentTaskMatch=/^\/v1\/departments\/([a-z]+)\/tasks$/.exec(url.pathname);
+      const departmentTaskMatch=departmentRoute;
       if ((departmentTaskMatch && req.method==="POST") || (url.pathname==="/v1/content/tasks" && req.method==="POST")) {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+        if (!isOwner && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
         if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
         const d=await readJson(req), departmentId=url.pathname==="/v1/content/tasks"?"content":departmentTaskMatch[1];
@@ -764,7 +789,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         }
         const payload={request:d.request.trim(),departmentId};
         if(companyContext)payload.companyContext=companyContext;
-        const result=await jobStore.create({type:"department."+departmentId,payload,idempotencyKey:d.idempotencyKey||""});
+        const result=await createJob(jobStore,{type:"department."+departmentId,payload,idempotencyKey:d.idempotencyKey||""},isOwner);
         return json(res,result.created?201:200,{ok:true,created:result.created,departmentId,job:result.job});
       }
       if (url.pathname==="/v1/approvals" || new RegExp("^/v1/approvals/[0-9a-f-]{36}/decision$").test(url.pathname)) {
@@ -804,7 +829,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,404,{ok:false,error:"Not Found"});
       }
       if (url.pathname.startsWith("/v1/jobs")) {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+        if (!isOwner && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         if (!jobStore) return json(res,503,{ok:false,error:"Persistent job storage is not configured"});
         if (req.method==="GET" && url.pathname==="/v1/jobs") {
           const status=url.searchParams.get("status")||undefined;
@@ -813,7 +838,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
             return json(res,400,{ok:false,error:"Invalid job list parameters"});
           }
           const jobs=await jobStore.list({status,limit});
-          return json(res,200,{ok:true,jobs});
+          const shown=isOwner?jobs:jobs.filter(job=>!holdsCompanyData(job));
+          return json(res,200,{ok:true,jobs:shown,ownerOnlyCount:jobs.length-shown.length});
         }
         if (req.method==="POST" && url.pathname==="/v1/jobs") {
           if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) return json(res,415,{ok:false,error:"Content-Type must be application/json"});
@@ -823,17 +849,19 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
               (d.idempotencyKey!==undefined && (typeof d.idempotencyKey!=="string" || d.idempotencyKey.length>128))) {
             return json(res,400,{ok:false,error:"Invalid job request"});
           }
-          const result=await jobStore.create({type:d.type,payload:{request:d.payload.request.trim()},idempotencyKey:d.idempotencyKey||""});
+          const result=await createJob(jobStore,{type:d.type,payload:{request:d.payload.request.trim()},idempotencyKey:d.idempotencyKey||""},isOwner);
           return json(res,result.created?201:200,{ok:true,created:result.created,job:result.job});
         }
         const match=/^\/v1\/jobs\/([0-9a-f-]{36})(?:\/(cancel|retry))?$/.exec(url.pathname);
         if (match && req.method==="GET" && !match[2]) {
           const job=await jobStore.get(match[1]);
+          if (job && !isOwner && holdsCompanyData(job)) return json(res,403,{ok:false,error:"Owner authentication required"});
           return job?json(res,200,{ok:true,job}):json(res,404,{ok:false,error:"Job not found"});
         }
         if (match && req.method==="POST" && match[2]) {
           const job=await jobStore.get(match[1]);
           if (!job) return json(res,404,{ok:false,error:"Job not found"});
+          if (!isOwner && holdsCompanyData(job)) return json(res,403,{ok:false,error:"Owner authentication required"});
           if (match[2]==="cancel" && ["queued","failed"].includes(job.status)) {
             const updated=await jobStore.transition(job.id,"cancelled");
             return json(res,200,{ok:true,job:updated});
@@ -913,7 +941,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         const video=await videoBatchStore.get(videoPlanMatch[1]);
         if (!video) return json(res,404,{ok:false,error:"Video not found"});
         const job=await jobStore.getByIdempotencyKey("video-batch-plan-"+video.id);
-        return json(res,200,{ok:true,videoId:video.id,job:job||null});
+        return json(res,200,{ok:true,videoId:video.id,job:job&&job.type==="department.content"?job:null});
       }
       if (req.method==="POST" && videoPlanMatch) {
         if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
@@ -938,7 +966,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           "AI開示方針：AIによる台本・構成・タイトル・サムネイル補助だけなら通常開示不要。一方、実在人物を偽装する、実在の場所や出来事に見える写実的なAI映像を生成・改変する、主題となるAI生成音楽を使う場合は投稿時の開示要否を確認する。再現映像を実際の記録映像として示さない。公式方針：https://support.google.com/youtube/answer/14328491?hl=ja",
           "禁止：有料音声/動画生成、外部アップロード、予約投稿、YouTube公開、購入、契約。台本・企画の下書きだけを作成し、外部操作は行わない。"
         ].join("\n");
-        const result=await jobStore.create({type:"department.content",payload:{request,departmentId:"content",videoId:video.id,taskKind:"video-batch-plan"},idempotencyKey:"video-batch-plan-"+video.id});
+        const result=await createJob(jobStore,{type:"department.content",payload:{request,departmentId:"content",videoId:video.id,taskKind:"video-batch-plan"},idempotencyKey:"video-batch-plan-"+video.id},isOwner);
         return json(res,result.created?201:200,{ok:true,created:result.created,videoId:video.id,job:result.job,workerEnabled:Boolean(worker),externalActionsEnabled:false});
       }
       const scriptMetricsMatch=/^\/v1\/content\/videos\/(V[0-9]{2,8})\/script-metrics$/.exec(url.pathname);
@@ -957,7 +985,7 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
           const limit=Number(url.searchParams.get("limit")||200),channelId=url.searchParams.get("channelId")||undefined,status=url.searchParams.get("status")||undefined;
           if (!Number.isInteger(limit)||limit<1||limit>200) return json(res,400,{ok:false,error:"Invalid video list limit"});
           const [videos,summary]=await Promise.all([videoBatchStore.list({limit,channelId,status}),videoBatchStore.summary()]);
-          const withJobs=await Promise.all(videos.map(async video=>({...video,planJob:jobStore?await jobStore.getByIdempotencyKey("video-batch-plan-"+video.id):null,scriptMetrics:createScriptMetrics(video.script||"")})));
+          const withJobs=await Promise.all(videos.map(async video=>({...video,planJob:jobStore?await findPlanJob(jobStore,video.id):null,scriptMetrics:createScriptMetrics(video.script||"")})));
           return json(res,200,{ok:true,videos:withJobs,summary});
         }
         if (req.method==="POST" && url.pathname==="/v1/content/batches") {
@@ -1001,8 +1029,8 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
         return json(res,200,{ok:true,sources:SUBSIDY_SOURCES,priorityTopics:PRIORITY_TOPICS,reportFields:REPORT_FIELDS,monitoringEnabled:Boolean(worker&&process.env.JARVIS_SUBSIDY_AUTOMONITOR_ENABLED==="true"),monitoringSchedule:"08:30 Asia/Tokyo",monitoringNote:worker&&process.env.JARVIS_SUBSIDY_AUTOMONITOR_ENABLED==="true"?"毎日公式サイトを取得し、担当AIが確認できる状態です。":"定期調査はJARVIS_WORKER_ENABLED=trueとJARVIS_SUBSIDY_AUTOMONITOR_ENABLED=trueの設定後に有効化されます。"});
       }
       if (url.pathname==="/v1/command-center" || url.pathname==="/v1/command-center/dispatch" || url.pathname==="/v1/command-center/plan") {
-        if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
-        const commandCenter=createCommandCenter({jobStore,approvalStore,worker,departmentHandlers,departmentContextLoader,clock:()=>now().toISOString()});
+        if (!isOwner && !isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
+        const commandCenter=createCommandCenter({companyDataAllowed:isOwner,jobStore:jobStore&&{...jobStore,create:input=>createJob(jobStore,input,isOwner)},approvalStore,worker,departmentHandlers,departmentContextLoader,clock:()=>now().toISOString()});
         if(req.method==="GET"&&url.pathname==="/v1/command-center"){
           return json(res,200,{ok:true,...await commandCenter.snapshot()});
         }
@@ -1031,11 +1059,6 @@ function createServer({token=TOKEN,ownerToken=process.env.JARVIS_OWNER_TOKEN||""
       if (req.method==="GET" && url.pathname==="/v1/sheets/list") {
         if (!isAuthorized(req,token)) return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
         const r=await callSheets("listSheets"); return json(res,200,{ok:true,sheets:r.sheets});
-      }
-      // Any sheet can be named here, so the general API token is not enough.
-      if (ownerSheetRoute && !isAuthorized(req,ownerToken)) {
-        if (isAuthorized(req,token)) return json(res,403,{ok:false,error:"Owner authentication required"});
-        return json(res,token?401:503,{ok:false,error:token?"Unauthorized":"Authentication is not configured"},token?{"WWW-Authenticate":"Bearer"}:{});
       }
       if (req.method==="GET" && url.pathname==="/v1/sheets/read") {
         const sheetName=url.searchParams.get("sheetName")||"", startRow=Number(url.searchParams.get("startRow")||1), numRows=Number(url.searchParams.get("numRows")||20);

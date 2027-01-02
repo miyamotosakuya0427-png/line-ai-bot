@@ -2,7 +2,7 @@
 // The monthly summary, from the LINE bot to the spreadsheet.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { startFlow, ADMIN, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
+const { startFlow, OWNER_TOKEN, ADMIN, STAFF, OTHER, UNLINKED } = require("./line-flow-fixture");
 const { SALES_HEADERS, EXPENSE_HEADERS } = require("./core/financial-sheet-reader");
 const bot = require("../line-summary");
 
@@ -127,7 +127,7 @@ test("the JARVIS screen and LINE show the same totals beyond 100 rows", async (t
     reports: many((date) => report(date, "EMP901", "A邸", "8:00", "17:00", 2))
   });
   sheets["03 日報"].rows.slice(1).forEach((row, i) => { row[0] = "DR-" + i; });
-  const get = async (path) => (await fetch(process.env.JARVIS_BASE_URL + path, { headers: { Authorization: "Bearer " + "t".repeat(40) } })).json();
+  const get = async (path) => (await fetch(process.env.JARVIS_BASE_URL + path, { headers: { Authorization: "Bearer " + OWNER_TOKEN } })).json();
   const { financials } = await get("/v1/company/financials");
   const { analytics } = await get("/v1/company/analytics");
   const text = (await ask(ADMIN)).text;
@@ -145,7 +145,7 @@ test("a broken invoice sheet does not hide sales and expenses on the screen", as
   await start(t, { sales: [sale("2026-12-10", "A邸", 5000)], extra: {
     "09 請求": [[...INVOICE_HEADERS], ["I-1", "", "", "不明", "", "", "", "", "", "未定"]], "10 入金": [[...PAYMENT_HEADERS]]
   } });
-  const response = await fetch(process.env.JARVIS_BASE_URL + "/v1/company/financials", { headers: { Authorization: "Bearer " + "t".repeat(40) } });
+  const response = await fetch(process.env.JARVIS_BASE_URL + "/v1/company/financials", { headers: { Authorization: "Bearer " + OWNER_TOKEN } });
   const { financials } = await response.json();
   assert.equal(financials.revenueYen, 5000);
   assert.equal(financials.receivables, undefined);
