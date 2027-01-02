@@ -752,7 +752,7 @@ test("an answer from the chat AI offers the entry forms in a one-to-one chat", a
   assert.doesNotMatch(logged.join("\n"), /掘削|U-lead/);
 });
 
-test("a late answer for an older preview or save does not change the state of a newer preview", async (t) => {
+test("overlapping previews are shown in order, and only the one shown last can be saved", async (t) => {
   t.mock.method(console, "error", () => {});
   const saved = [];
   const bot = await startBot(t, {
@@ -775,31 +775,36 @@ test("a late answer for an older preview or save does not change the state of a 
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   const send = (text) => bot.send(textEvent("U-generations", text));
   const last = () => bot.replies.at(-1).text;
-  // Replies are counted in order: A, B, a refusal, then the answer to saving B.
-  hold(1, 2, 4);
+  // Replies are counted in the order the bot sends them.
+  hold(1, 3, 5);
 
   await send("日報 A邸 8時");
   await reached.get(1).arrived;
   await send("日報 B邸 8時");
-  await reached.get(2).arrived;
-  held.get(1)(true);
-  await bot.waitForReplies(1);
   await settle();
   await send("日報を登録");
+  await bot.waitForReplies(1);
+  assert.match(last(), /表示する前/);
+  held.get(1)(true);
   await bot.waitForReplies(2);
+  assert.match(last(), /A邸/, "A is on the screen before B is sent");
+  await reached.get(3).arrived;
+  await send("日報を登録");
+  await bot.waitForReplies(3);
   assert.match(last(), /表示する前/, "the finished reply for A does not release B");
   assert.deepEqual(saved, []);
-  held.get(2)(true);
-  await bot.waitForReplies(3);
+  held.get(3)(true);
+  await bot.waitForReplies(4);
+  assert.match(last(), /B邸/, "what is shown last is what the button saves");
   await settle();
 
   // B is saved, but its answer fails only after C has been shown.
   await send("日報を登録");
-  await reached.get(4).arrived;
+  await reached.get(5).arrived;
   await send("日報 C邸 8時");
-  await bot.waitForReplies(4);
+  await bot.waitForReplies(5);
   await settle();
-  held.get(4)(false);
+  held.get(5)(false);
   await settle();
   await send("日報を登録");
   await settle();
