@@ -95,7 +95,15 @@ function handles(message, source) {
   return isOwnerMode() && isDirect(source) && MANAGE.test(message);
 }
 
-async function handleCommand(message, userId) {
+// One after another, in the order of arrival: an issue must not overtake a later stop.
+let previous = Promise.resolve();
+function handleCommand(message, userId) {
+  const result = previous.then(() => runCommand(message, userId));
+  previous = result.catch(() => {});
+  return result;
+}
+
+async function runCommand(message, userId) {
   if (!isOwner(userId)) return { text: "利用者の発行・確認・停止は、代表者だけができます。" };
   if (!isConfigured()) return { text: "JARVISとの接続が設定されていないため、利用者を管理できません。" };
   const call = async (action, fields) =>

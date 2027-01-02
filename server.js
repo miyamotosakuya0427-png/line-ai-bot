@@ -18,12 +18,17 @@ const MAX_BODY_BYTES = 1024 * 1024;
 // LINE reply tokens last about one minute, so leave room for the reply itself.
 const OPENAI_TIMEOUT_MS = 45_000;
 const LINE_TIMEOUT_MS = 10_000;
+// Who may use the bot is not changed by a message that took longer than this to arrive.
+const ACCESS_MAX_AGE_MS = 60_000;
 const DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_DEDUPE_ENTRIES = 10_000;
 const DEFAULT_USER_DAILY_LIMIT = 50;
 const DEFAULT_TOTAL_DAILY_LIMIT = 500;
 const recentEvents = new Map();
 const latestEventTimes = new Map();
+// When each sender was last shown the contents that a button such as 日報を登録 saves.
+const shownTimes = new Map();
+const CONFIRM = /(?:を登録|を確定)$/;
 const pendingWork = new Set();
 const usage = { day: "", total: 0, bySender: new Map() };
 
@@ -167,6 +172,29 @@ function claimEvent(eventId, now = Date.now()) {
   return true;
 }
 
+function setLimited(map, key, value) {
+  map.delete(key);
+  if (map.size >= MAX_DEDUPE_ENTRIES) map.delete(map.keys().next().value);
+  map.set(key, value);
+}
+
+const confirmKey = (userId, text) => userId + " " + text.normalize("NFKC");
+
+// Sends a form's answer. Contents that could not be shown must not be saved by
+// a button from an earlier preview, so a failed reply blocks that button.
+// After a press the contents stay the same, and trying again must stay possible.
+async function replyFromForm(event, message, { text, choices = [] }) {
+  const confirms = CONFIRM.test(message) ? [] : choices.map((choice) => choice.text || choice).filter((choice) => CONFIRM.test(choice));
+  const mark = (time) => confirms.forEach((choice) => setLimited(shownTimes, confirmKey(event.source.userId, choice), time));
+  mark(Date.now());
+  try {
+    await replyToLINE(event.replyToken, text, choices);
+  } catch (error) {
+    mark(Infinity);
+    throw error;
+  }
+}
+
 // LINE may deliver a message late and out of order. An old "save" must not
 // confirm a draft made after it, and an old entry must not replace a newer one.
 function isOutdated(event) {
@@ -175,9 +203,7 @@ function isOutdated(event) {
   if (!userId || !Number.isFinite(sentAt)) return false;
   const latest = latestEventTimes.get(userId);
   if (latest !== undefined && sentAt < latest) return true;
-  latestEventTimes.delete(userId);
-  if (latestEventTimes.size >= MAX_DEDUPE_ENTRIES) latestEventTimes.delete(latestEventTimes.keys().next().value);
-  latestEventTimes.set(userId, sentAt);
+  setLimited(latestEventTimes, userId, sentAt);
   return false;
 }
 
@@ -267,17 +293,21 @@ async function processEvent(event) {
       await replyToLINE(event.replyToken, "前に送られたメッセージが遅れて届いたため、処理しませんでした。必要な場合は、もう一度送ってください。");
       return;
     }
-    if (form === access && event.deliveryContext?.isRedelivery === true) {
-      // After a restart nothing here shows whether it was carried out before, and an old "stop"
-      // could stop someone who registered again since.
-      console.info("Redelivered access command ignored");
+    if (form === access && (event.deliveryContext?.isRedelivery === true || Date.now() - sentAt > ACCESS_MAX_AGE_MS)) {
+      // After a restart nothing here shows what was carried out since, and an old "stop"
+      // could stop someone who registered again.
+      console.info("Late access command ignored");
       await replyToLINE(event.replyToken, "利用者の管理のメッセージが遅れて届いたため、処理しませんでした。「利用者一覧」で今の状態を確認し、必要ならもう一度送ってください。");
+      return;
+    }
+    if (form && sentAt < shownTimes.get(confirmKey(event.source.userId, message))) {
+      await replyToLINE(event.replyToken, "確認の内容を表示する前に送られたため、まだ登録していません。\n最後に表示された内容を確かめて、もう一度送ってください。進まない場合は、内容から送り直してください。", [message]);
       return;
     }
     if (form) {
       const result = await form.handleCommand(message, event.source.userId, sentAt);
       if (result) {
-        await replyToLINE(event.replyToken, result.text, result.choices);
+        await replyFromForm(event, message, result);
         return;
       }
     }
@@ -288,7 +318,7 @@ async function processEvent(event) {
     }
     if (form) {
       const result = await form.createDraft(message, event.source.userId, requestOpenAI, sentAt);
-      await replyToLINE(event.replyToken, result.text, result.choices);
+      await replyFromForm(event, message, result);
       return;
     }
     const answer = await getAIReply(message);

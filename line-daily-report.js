@@ -66,19 +66,19 @@ function handles(message, source) {
     (message.startsWith("日報") || isDated(message));
 }
 
-function currentDraft(userId, now = Date.now()) {
+function currentDraft(userId) {
   const draft = drafts.get(userId);
-  if (draft && draft.expiresAt <= now) {
+  if (draft && draft.expiresAt <= Date.now()) {
     drafts.delete(userId);
     return null;
   }
   return draft || null;
 }
 
-function remember(userId, draft, now = Date.now()) {
-  for (const [key, old] of drafts) if (old.expiresAt <= now) drafts.delete(key);
+function remember(userId, draft) {
+  for (const [key, old] of drafts) if (old.expiresAt <= Date.now()) drafts.delete(key);
   if (drafts.size >= MAX_DRAFTS) drafts.delete(drafts.keys().next().value);
-  drafts.set(userId, { ...draft, expiresAt: now + DRAFT_TTL_MS });
+  drafts.set(userId, { ...draft, expiresAt: Date.now() + DRAFT_TTL_MS });
 }
 
 // Returns null when the message is a report or a correction that needs the AI.
@@ -87,9 +87,9 @@ async function handleCommand(message, userId, now = Date.now()) {
   const list = LIST.exec(message);
   if (list) return listReports(list[1] || "", userId, now);
   const selected = SELECT.exec(message);
-  if (selected) return selectReport(selected[1] === "訂正" ? "correct" : "cancel", selected[2], userId, now);
+  if (selected) return selectReport(selected[1] === "訂正" ? "correct" : "cancel", selected[2], userId);
 
-  const draft = currentDraft(userId, now);
+  const draft = currentDraft(userId);
   if (message === CANCEL) {
     drafts.delete(userId);
     const reading = turns.cancel(userId);
@@ -203,7 +203,7 @@ async function listReports(text, userId, now) {
   };
 }
 
-async function selectReport(operation, reportId, userId, now) {
+async function selectReport(operation, reportId, userId) {
   // Loading takes time, so a message sent meanwhile replaces this choice, and this
   // choice replaces any earlier message the AI is still reading.
   const { answer, current: isCurrent } = await turns.run(userId, () => fetchReports(userId, { reportId }));
@@ -217,10 +217,10 @@ async function selectReport(operation, reportId, userId, now) {
   const author = scope === "all" ? `記入者:${current.employeeName}\n` : "";
   const details = author + reportLines(current).join("\n");
   if (operation === "cancel") {
-    remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() }, now);
+    remember(userId, { operation, reportId, version, changeId: "DC-" + crypto.randomUUID() });
     return { text: `この日報を取り消しますか?\n\n${details}`, choices: [CONFIRM.cancel, CANCEL] };
   }
-  remember(userId, { operation, reportId, version, author, current }, now);
+  remember(userId, { operation, reportId, version, author, current });
   return {
     text: `この日報を訂正します。\n\n${details}\n\n「日報訂正」に続けて、直す所だけを送ってください。\n例)日報訂正 終了を18時、人数を4人に`,
     choices: [CANCEL]
@@ -305,7 +305,7 @@ function dateRules(now) {
 const answerFormat = { format: { type: "json_schema", name: "daily_report", strict: true, schema: SCHEMA } };
 
 async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
-  const existing = currentDraft(userId, now);
+  const existing = currentDraft(userId);
   if (CORRECTION.test(message) && existing?.operation === "correct") {
     return createCorrection(message.replace(CORRECTION, ""), userId, existing, requestOpenAI, now);
   }
@@ -327,7 +327,7 @@ async function createDraft(message, userId, requestOpenAI, now = Date.now()) {
   const problem = tooLongMessage(report);
   if (problem) return problem;
 
-  remember(userId, { reportId: "DR-" + crypto.randomUUID(), report }, now);
+  remember(userId, { reportId: "DR-" + crypto.randomUUID(), report });
   return {
     text: ["この内容で日報を登録しますか?", "", ...reportLines(report, assumed, now), "",
       "直す場合は、「日報」から全文を送り直してください。"].join("\n"),
@@ -361,10 +361,10 @@ async function createCorrection(request, userId, draft, requestOpenAI, now) {
   const changed = Object.keys(LABELS).filter((key) => report[key] !== current[key])
     .map((key) => `${LABELS[key]}:${show(current[key])} → ${show(report[key])}${key === "workDate" ? futureMark(report[key], now) : ""}`);
   if (!changed.length) {
-    remember(userId, { operation, reportId, version, author, current }, now);
+    remember(userId, { operation, reportId, version, author, current });
     return { text: "変わる所がありませんでした。直す所を「日報訂正」に続けて送ってください。", choices: [CANCEL] };
   }
-  remember(userId, { operation, reportId, version, author, current, report, changeId: "DC-" + crypto.randomUUID() }, now);
+  remember(userId, { operation, reportId, version, author, current, report, changeId: "DC-" + crypto.randomUUID() });
   return {
     text: [`${current.workDate} ${current.siteName} の日報を訂正しますか?`, author, ...changed, "",
       "さらに直す場合は、「日報訂正」に続けて送ってください。"].join("\n"),

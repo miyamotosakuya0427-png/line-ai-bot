@@ -150,8 +150,10 @@ test("nobody is let in while a stop is being carried out", async (t) => {
   const first = app.say(OWNER, "利用者を停止 別の人");
   const second = app.say(OWNER, "利用者を停止 小林");
   assert.equal(await app.check(STAFF), "unknown");
+  assert.equal(releases.length, 1, "the second waits for the first");
   releases[0]();
   await first;
+  while (releases.length < 2) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(await app.check(STAFF), "unknown"); // the other stop is still running
   releases[1]();
   await second;
@@ -206,4 +208,19 @@ test("a code issued before the bot restarts still works afterwards", async (t) =
   assert.equal(await restarted.checkSender(staff), "denied");
   assert.match((await restarted.answerReserved(command, staff)).text, /登録しました/);
   assert.equal(await restart().checkSender(staff), "allowed");
+});
+
+test("a stop sent right after an issue is carried out after it", async (t) => {
+  const app = await start(t);
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith("/access/issue")) await new Promise((resolve) => setTimeout(resolve, 50));
+    return realFetch(url, options);
+  };
+  const issued = app.issue("清水");
+  const stopped = app.say(OWNER, "利用者を停止 清水");
+  const code = await issued;
+  assert.match((await stopped).text, /停止しました/);
+  assert.match(await app.redeem(STAFF, code), /使えません/);
 });
