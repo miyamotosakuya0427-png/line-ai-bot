@@ -55,6 +55,7 @@ test("the same entry written in another width or spacing is still a possible dup
   assert.deepEqual(summary.issues.map(({ kind, id }) => [kind, id]), [["重複の可能性", "E2"]]);
   assert.match(summary.issues[0].detail, /^ｶﾞｿﾘﾝ ABC 商店 E1と/, "shown as written in the sheet");
   assert.equal(summary.expenseTax[0].count, 3, "still counted");
+  assert.deepEqual([summary.held.expenseCount, summary.held.expenseTaxYen, summary.expenseTax[0].netYen, summary.expenseTax[0].taxYen], [0, 0, 3000, 300], "a warning only: nothing is held back");
   assert.deepEqual(summary.accounts, [{ name: "車両費", netYen: 3000 }]);
   assert.match(buildJournalCsv(build({ expenses: [expense("E1", "2026-12-02", "ﾚﾝﾀﾙ", 1000, 100, { method: "ｶｰﾄﾞ" })] })), /"賃借料","未払金"/);
 });

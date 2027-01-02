@@ -9,6 +9,7 @@
 // - Statutory reports, 31 January: tetsuzuki/shinsei/annai/hotei/01.htm
 // - From 1 January 2027 a payroll report to the municipality (31 January) also counts as the
 //   employee's slip for the tax office; the employee still gets one: users/gensen/hotei/index/minashi.htm
+// - Slips for employees, 31 January, or one month after leaving: taxanswer/hotei/7411.htm
 // - Full input tax credit, sales up to 500 million yen and 95% taxable: taxanswer/shohi/6401.htm
 const { readAllRows } = require("./sheet-rows");
 const { SALES_SHEET, EXPENSE_SHEET } = require("./financial-sheet-reader");
@@ -71,10 +72,12 @@ function afterWeekend(date) {
 
 const ZERO_TAX = "。税額が0円でも、徴収高計算書の提出が必要";
 
+const SLIPS = "従業員への源泉徴収票の交付(1月31日まで。年の途中で辞めた人は、退職日から1か月以内)";
+
 // What is filed for the year before "year", which is when it is due.
 function statutoryDetail(year) {
-  return year < 2027 ? `${year - 1}年分。従業員への源泉徴収票の交付(1月31日まで)も別に必要`
-    : `${year - 1}年分。給与の源泉徴収票は、給与支払報告書を市区町村へ出した人の分は税務署への提出が不要。従業員への交付(1月31日まで)と、ほかの法定調書の提出は別に必要`;
+  return year < 2027 ? `${year - 1}年分。${SLIPS}も、別に必要`
+    : `${year - 1}年分。市区町村へ出した給与支払報告書に載せた人の分は、給与の源泉徴収票を税務署へ出さなくてよい。${SLIPS}と、該当がある場合のほかの法定調書の提出は、別に必要`;
 }
 
 function listDeadlines({ fiscalEnd, consumption, withholding }, today) {

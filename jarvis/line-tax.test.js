@@ -38,6 +38,19 @@ test("settings are saved after confirmation, and the latest are used", async (t)
   assert.equal(app.settings().length, 2);
 });
 
+test("every deadline fits in one LINE message with its conditions", async (t) => {
+  const app = await start(t);
+  // Every deadline is shown, within the length of one LINE message.
+  for (const withholding of ["毎月", "年2回"]) {
+    await app.set(`税務設定 決算日5月15日 本則 ${withholding}`);
+    const { text } = await app.say(ADMIN, "税金の期限");
+    assert.match(text, /給与支払報告書の提出\(市区町村\)[\s\S]*法定調書の提出\(税務署\)[\s\S]*退職日から1か月以内/);
+    assert.match(text, /税額が0円でも、徴収高計算書/);
+    assert.match(text, /税理士か税務署に確認してください。$/);
+    assert.ok(text.length < 2500, String(text.length));
+  }
+});
+
 test("the estimate covers the fiscal year by day and gives a range", async (t) => {
   const app = await start(t,
     [sale(current.start, 1000000, 100000), sale(previous.end, 500000, 50000), sale(today, 100, 0)],
