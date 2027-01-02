@@ -1,6 +1,7 @@
 "use strict";
 const { initGlitchTip } = require("./core/glitchtip");
-const monitoring = initGlitchTip();
+// Only the separate server reports errors. The LINE bot loads this file too, without those packages.
+const monitoring = require.main===module ? initGlitchTip() : {enabled:false,captureException(){}};
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { createJobStore } = require("./core/job-store");

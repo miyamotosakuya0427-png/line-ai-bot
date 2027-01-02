@@ -3,6 +3,8 @@
 // nothing depends on the separate JARVIS server, which may be asleep.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
 const client = require("../jarvis-client");
 const finance = require("../line-finance");
 const check = require("../line-check");
@@ -85,4 +87,22 @@ test("with only one of the two settings, the separate server is used as before",
   assert.deepEqual([app.asleep, app.inside.length], [1, 0]);
   delete process.env.JARVIS_BASE_URL;
   assert.equal(client.isConfigured(), false);
+});
+
+test("monitoring settings on the bot neither stop JARVIS inside it nor start monitoring", () => {
+  for (const name of ["GLITCHTIP_DSN", "SENTRY_DSN"]) {
+    const run = (code) => spawnSync(process.execPath, ["-e", `
+      const Module = require("node:module");
+      const load = Module._load;
+      Module._load = function (request, ...rest) {
+        if (request === "@sentry/node") throw new Error("monitoring was loaded");
+        return load.call(this, request, ...rest);
+      };
+      ${code}`], { cwd: path.join(__dirname, ".."), encoding: "utf8", env: { PATH: process.env.PATH, [name]: "https://key@monitoring.invalid/1" } });
+    const inside = run('require("./jarvis/server"); console.log("loaded");');
+    assert.equal(inside.stdout.trim(), "loaded", inside.stderr);
+    // The separate server still starts monitoring when it is run as a program.
+    const separate = run('process.argv[1] = require("node:path").resolve("jarvis/server.js"); Module.runMain();');
+    assert.match(separate.stderr, /monitoring was loaded/);
+  }
 });
