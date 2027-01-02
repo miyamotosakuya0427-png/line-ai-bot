@@ -665,3 +665,89 @@ test("a save whose answer was lost can be retried with the same report ID", asyn
   assert.equal(saved.length, 2);
   assert.equal(saved[0], saved[1]);
 });
+
+// Lets a test decide what LINE answers to each reply that the bot sends.
+function interceptReplies(answer) {
+  const stub = globalThis.fetch;
+  let count = 0;
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).startsWith("https://api.line.me/")) return stub(url, options);
+    const response = await answer(++count);
+    return response || stub(url, options);
+  };
+}
+
+for (const delivered of [true, false]) {
+  test(`an earlier button cannot save contents whose preview is still being sent (${delivered ? "delivered" : "failed"})`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    const saved = [];
+    const bot = await startBot(t, {
+      env: REPORT_ENV,
+      openai: (question) => Response.json({ output_text: JSON.stringify({ ...REPORT, siteName: question.split(" ")[0] }) }),
+      jarvis: (body) => { saved.push(body.siteName); return Response.json({ ok: true, saved: true }, { status: 201 }); }
+    });
+    const user = "U-pending-" + delivered;
+    let release;
+    let sending;
+    const isSending = new Promise((resolve) => { sending = resolve; });
+    interceptReplies((count) => {
+      if (count !== 2) return null;
+      sending();
+      return new Promise((resolve) => { release = () => resolve(delivered ? null : Response.json({}, { status: 400 })); });
+    });
+    await bot.send(textEvent(user, "日報 A邸 8時"));
+    await bot.waitForReplies(1);
+    await bot.send(textEvent(user, "日報 B邸 8時"));
+    await isSending;
+    await bot.send(textEvent(user, "日報を登録"));
+    await bot.waitForReplies(2);
+    assert.match(bot.replies[1].text, /表示する前/);
+    assert.deepEqual(saved, []);
+    release();
+    await bot.waitForReplies(3);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await bot.send(textEvent(user, "日報を登録"));
+    await bot.waitForReplies(4);
+    assert.match(bot.replies[3].text, delivered ? /登録しました[\s\S]*B邸/ : /表示する前/);
+    assert.deepEqual(saved, delivered ? ["B邸"] : []);
+  });
+}
+
+test("pressing save again after only its answer was lost shows that it was saved", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const saved = [];
+  const bot = await startBot(t, {
+    env: REPORT_ENV,
+    openai: () => Response.json({ output_text: JSON.stringify(REPORT) }),
+    jarvis: (body) => { saved.push(body.reportId); return Response.json({ ok: true, saved: true }, { status: 201 }); }
+  });
+  interceptReplies((count) => count === 2 ? Response.json({}, { status: 500 }) : null);
+  const say = async (text, count) => {
+    await bot.send(textEvent("U-lost", text));
+    await bot.waitForReplies(count);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return bot.replies[count - 1].text;
+  };
+  await say("日報 A邸 8時", 1);
+  await say("日報を登録", 2);
+  assert.match(await say("日報を登録", 3), /登録しました/);
+  assert.match(await say("日報を登録", 4), /登録待ちの日報はありません/);
+  assert.equal(saved.length, 1);
+});
+
+test("an answer from the chat AI offers the entry forms in a one-to-one chat", async (t) => {
+  const logged = [];
+  t.mock.method(console, "info", (...args) => logged.push(JSON.stringify(args)));
+  const bot = await startBot(t, { env: REPORT_ENV, openai: () => Response.json({ output_text: "ok" }) });
+  await bot.send(textEvent("U-lead", "A邸で掘削した"));
+  await bot.waitForReplies(1);
+  assert.deepEqual(bot.replies[0].choices, ["日報", "経費", "使い方"]);
+  await bot.send(textEvent("U-lead", "こんにちは", { source: { type: "group", groupId: "G1", userId: "U-lead" } }));
+  await bot.waitForReplies(2);
+  assert.equal(bot.replies[1].choices, undefined);
+  await bot.send(textEvent("U-lead", "日報"));
+  await bot.waitForReplies(3);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(logged.join("\n"), /"handled":"chat"[\s\S]*"handled":"form"/);
+  assert.doesNotMatch(logged.join("\n"), /掘削|U-lead/);
+});
