@@ -5,7 +5,10 @@
 // Sources (National Tax Agency):
 // - Corporation and consumption tax, two months: publication/pamph/koho/kurashi/html/06_1.htm, taxanswer/shohi/6610.htm
 // - Withholding tax, the 10th of the next month, or 10 July and 20 January: taxanswer/gensen/2505.htm
+//   Withholding statement even when nothing is payable: publication/pamph/gensen/zeigakuhyo2027/data/25-28.pdf
 // - Statutory reports, 31 January: tetsuzuki/shinsei/annai/hotei/01.htm
+// - From 1 January 2027 a payroll report to the municipality (31 January) also counts as the
+//   employee's slip for the tax office; the employee still gets one: users/gensen/hotei/index/minashi.htm
 // - Full input tax credit, sales up to 500 million yen and 95% taxable: taxanswer/shohi/6401.htm
 const { readAllRows } = require("./sheet-rows");
 const { SALES_SHEET, EXPENSE_SHEET } = require("./financial-sheet-reader");
@@ -66,6 +69,14 @@ function afterWeekend(date) {
   return addDays(date, weekday === 6 ? 2 : weekday === 0 ? 1 : 0);
 }
 
+const ZERO_TAX = "。税額が0円でも、徴収高計算書の提出が必要";
+
+// What is filed for the year before "year", which is when it is due.
+function statutoryDetail(year) {
+  return year < 2027 ? `${year - 1}年分。従業員への源泉徴収票の交付(1月31日まで)も別に必要`
+    : `${year - 1}年分。給与の源泉徴収票は、給与支払報告書を市区町村へ出した人の分は税務署への提出が不要。従業員への交付(1月31日まで)と、ほかの法定調書の提出は別に必要`;
+}
+
 function listDeadlines({ fiscalEnd, consumption, withholding }, today) {
   const year = Number(today.slice(0, 4));
   const deadlines = [];
@@ -75,10 +86,11 @@ function listDeadlines({ fiscalEnd, consumption, withholding }, today) {
     const period = `${addDays(fiscalEndIn(y - 1, fiscalEnd), 1)}〜${end}`;
     add(twoMonthsAfter(end), "法人税・地方法人税の申告と納付", period);
     if (consumption !== "免税") add(twoMonthsAfter(end), "消費税の申告と納付", period);
-    add(`${y}-01-31`, "法定調書の提出", `${y - 1}年分`);
+    add(`${y}-01-31`, "給与支払報告書の提出(市区町村)", `${y - 1}年に支払った給与の分。${y}年1月1日に従業員が住む市区町村へ(年の途中で辞めた人は、退職時の住所)`);
+    add(`${y}-01-31`, "法定調書の提出(税務署)", statutoryDetail(y));
     if (withholding === "年2回") {
-      add(`${y}-01-20`, "源泉所得税の納付", `${y - 1}年7〜12月に支払った分`);
-      add(`${y}-07-10`, "源泉所得税の納付", `${y}年1〜6月に支払った分`);
+      add(`${y}-01-20`, "源泉所得税の納付", `${y - 1}年7〜12月に支払った分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
+      add(`${y}-07-10`, "源泉所得税の納付", `${y}年1〜6月に支払った分(納期の特例の承認を受けている場合)${ZERO_TAX}`);
     }
   }
   if (withholding === "毎月") {
@@ -90,7 +102,10 @@ function listDeadlines({ fiscalEnd, consumption, withholding }, today) {
     }
   }
   const until = `${year + 1}${today.slice(4)}`;
-  return deadlines.filter(({ date }) => date >= today && date <= until).sort((a, b) => a.date.localeCompare(b.date));
+  const coming = deadlines.filter(({ date }) => date >= today && date <= until).sort((a, b) => a.date.localeCompare(b.date));
+  // Once is enough for the monthly dates: the answer has to fit in one LINE message.
+  if (withholding === "毎月") coming.find(({ name }) => name === "源泉所得税の納付").detail += ZERO_TAX + "(毎月同じ)";
+  return coming;
 }
 
 async function saveTaxSettings({ input, callSheets, now = () => new Date() }) {
